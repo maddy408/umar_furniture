@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Helpers\PermissionDeniedException;
 use App\Helpers\Response;
 use App\Helpers\UuidHelper;
 use App\Helpers\ValidationException;
@@ -78,6 +79,8 @@ class DayReturnController
         try {
             [$row, $status] = $this->createFromSync($body, $claims);
             Response::json($row, $status);
+        } catch (PermissionDeniedException $e) {
+            Response::error($e->getMessage(), 403);
         } catch (ValidationException $e) {
             Response::error($e->getMessage(), 422);
         } catch (\Throwable $e) {
