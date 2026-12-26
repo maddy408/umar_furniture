@@ -136,8 +136,8 @@ class OrderController
         if (!$row) {
             Response::error('Order not found', 404);
         }
-        if ($row['status'] !== 'pending') {
-            Response::error("Cannot edit an order once it is '{$row['status']}' — only a pending order can be edited", 422);
+        if (!in_array($row['status'], ['created', 'pending'], true)) {
+            Response::error("Cannot edit an order once it is '{$row['status']}' — only a created or pending order can be edited", 422);
         }
 
         try {

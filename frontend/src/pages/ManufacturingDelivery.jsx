@@ -16,6 +16,11 @@ const STORAGE_ORDERS_KEY = 'uf_manufacturing_orders';
 const STORAGE_COMPANIES_KEY = 'uf_manufacturing_companies';
 const STORAGE_PRICES_KEY = 'uf_manufacturing_prices';
 
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export default function ManufacturingDelivery() {
   const { settings } = useSettings();
   const currency = settings?.currency_symbol || '₹';
@@ -47,11 +52,12 @@ export default function ManufacturingDelivery() {
     }
   });
   const [priceForm, setPriceForm] = useState({ company_id: '', product_name: '', price: '' });
+  const [accounts, setAccounts] = useState(() => getBankAccounts());
   const [payingOrder, setPayingOrder] = useState(null);
   const [partialPayForm, setPartialPayForm] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: localToday(),
     payment_method: 'cash',
-    account_id: 'office_cash',
+    account_id: String(getBankAccounts()[0]?.id || 1),
     amount: '',
   });
 
@@ -62,9 +68,8 @@ export default function ManufacturingDelivery() {
     account_id: String(getBankAccounts()[0]?.id || 1),
     payment_method: 'cash',
     amount: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: localToday(),
   });
-  const [accounts, setAccounts] = useState(() => getBankAccounts());
 
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [orderForm, setOrderForm] = useState({
@@ -194,23 +199,32 @@ export default function ManufacturingDelivery() {
       alert('Please select a Company and enter Product Name.');
       return;
     }
+    const qty = Number(orderForm.qty || 1);
+    const unitPrice = Number(orderForm.unit_price || 0);
+    if (qty <= 0 || unitPrice < 0 || paidAmt < 0) {
+      alert('Quantity must be positive and amounts cannot be negative.');
+      return;
+    }
     const comp = companies.find((c) => String(c.id) === String(orderForm.company_id));
+    const existingOrder = editingOrderId ? orders.find((o) => o.id === editingOrderId) : null;
     const entry = {
       id: editingOrderId || Date.now(),
       division: activeDivision,
       company_id: orderForm.company_id,
       company_name: comp?.name || 'Company',
       product_name: orderForm.product_name.trim(),
-      qty: Number(orderForm.qty || 1),
-      unit_price: Number(orderForm.unit_price || 0),
+      qty,
+      unit_price: unitPrice,
       total_amount: totalAmount,
       paid_amount: paidAmt,
       balance_amount: balanceDiff,
-      payment_history: paidAmt > 0 ? [{ id: Date.now(), date: orderForm.delivery_date, payment_method: 'cash', amount: paidAmt }] : [],
+      payment_history: existingOrder
+        ? (existingOrder.payment_history || [])
+        : (paidAmt > 0 ? [{ id: Date.now(), date: orderForm.delivery_date, payment_method: 'cash', amount: paidAmt }] : []),
       delivery_date: orderForm.delivery_date,
       status: orderForm.status,
       notes: orderForm.notes,
-      created_at: new Date().toISOString(),
+      created_at: existingOrder?.created_at || new Date().toISOString(),
     };
 
     if (editingOrderId) {
@@ -656,9 +670,9 @@ export default function ManufacturingDelivery() {
                       onClick={() => {
                         setPayingOrder(o);
                         setPartialPayForm({
-                          date: new Date().toISOString().slice(0, 10),
+                          date: localToday(),
                           payment_method: 'cash',
-                          account_id: 'office_cash',
+                          account_id: String(accounts[0]?.id || 1),
                           amount: String(Math.max(0, o.balance_amount || 0)),
                         });
                       }}
@@ -679,9 +693,10 @@ export default function ManufacturingDelivery() {
                         onClick={() => {
                           setDeliveringOrder(o);
                           setDeliveryPayForm({
-                            payment_method: 'office_cash',
+                            account_id: String(accounts[0]?.id || 1),
+                            payment_method: 'cash',
                             amount: String(Math.max(0, o.balance_amount || 0)),
-                            date: new Date().toISOString().slice(0, 10),
+                            date: localToday(),
                           });
                         }}
                         className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
@@ -884,6 +899,12 @@ export default function ManufacturingDelivery() {
               const amt = Number(deliveryPayForm.amount || 0);
               const newPaid = Number(deliveringOrder.paid_amount || 0) + amt;
               const newBal = Number(deliveringOrder.total_amount || 0) - newPaid;
+              const newHistory = amt > 0
+                ? [
+                    ...(deliveringOrder.payment_history || []),
+                    { id: Date.now(), date: deliveryPayForm.date, payment_method: deliveryPayForm.payment_method || 'cash', amount: amt },
+                  ]
+                : (deliveringOrder.payment_history || []);
               saveOrders(
                 orders.map((o) =>
                   o.id === deliveringOrder.id
@@ -892,6 +913,7 @@ export default function ManufacturingDelivery() {
                         status: 'delivered',
                         paid_amount: newPaid,
                         balance_amount: newBal,
+                        payment_history: newHistory,
                         delivery_date: deliveryPayForm.date,
                         payment_method: deliveryPayForm.payment_method,
                       }
