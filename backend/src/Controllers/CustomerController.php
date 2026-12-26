@@ -55,18 +55,26 @@ class CustomerController
     public function store(): void
     {
         $claims = AuthMiddleware::authenticate();
-        PermissionMiddleware::require($claims, 'customers.manage');
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
-        [$customer, $status] = $this->createFromSync($body, $claims);
-        Response::json($customer, $status);
+        try {
+            [$customer, $status] = $this->createFromSync($body, $claims);
+            Response::json($customer, $status);
+        } catch (PermissionDeniedException $e) {
+            Response::error($e->getMessage(), 403);
+        } catch (ValidationException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            Response::error($e->getMessage(), 500);
+        }
     }
 
     /** @param array<string, mixed> $body @param array<string, mixed> $claims @return array{0: array<string, mixed>, 1: int} */
     public function createFromSync(array $body, array $claims): array
     {
         PermissionMiddleware::requireOrThrow($claims, 'customers.manage');
-        if (empty($body['name'])) {
-            Response::error('Customer name is required', 422);
+        $name = trim((string) ($body['name'] ?? ''));
+        if ($name === '') {
+            throw new ValidationException('Customer name is required');
         }
 
         $uuid = $body['uuid'] ?? UuidHelper::v4();
@@ -76,7 +84,32 @@ class CustomerController
             return [$row, 200];
         }
 
+        $phone = isset($body['phone']) && trim((string) $body['phone']) !== '' ? trim((string) $body['phone']) : null;
+        $email = isset($body['email']) && trim((string) $body['email']) !== '' ? trim((string) $body['email']) : null;
+        $address = isset($body['address']) && trim((string) $body['address']) !== '' ? trim((string) $body['address']) : null;
+        $gstin = isset($body['gstin']) && trim((string) $body['gstin']) !== '' ? trim((string) $body['gstin']) : null;
+
+        if ($email !== null && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new ValidationException('Invalid email address');
+        }
+
         $openingBalance = (float) ($body['opening_balance'] ?? 0);
+        $creditLimit = (float) ($body['credit_limit'] ?? 0);
+        if ($openingBalance < 0) {
+            throw new ValidationException('Opening balance cannot be negative');
+        }
+        if ($creditLimit < 0) {
+            throw new ValidationException('Credit limit cannot be negative');
+        }
+
+        if ($phone !== null) {
+            $dup = $this->pdo->prepare('SELECT id FROM customers WHERE phone = :phone LIMIT 1');
+            $dup->execute(['phone' => $phone]);
+            if ($dup->fetchColumn()) {
+                throw new ValidationException('A customer with this phone number already exists');
+            }
+        }
+
         $initialBalance = (float) ($body['balance'] ?? $openingBalance);
 
         $stmt = $this->pdo->prepare(
@@ -85,13 +118,13 @@ class CustomerController
         );
         $stmt->execute([
             'uuid' => $uuid,
-            'name' => $body['name'],
-            'phone' => $body['phone'] ?? null,
-            'email' => $body['email'] ?? null,
-            'address' => $body['address'] ?? null,
-            'gstin' => $body['gstin'] ?? null,
+            'name' => $name,
+            'phone' => $phone,
+            'email' => $email,
+            'address' => $address,
+            'gstin' => $gstin,
             'opening_balance' => $openingBalance,
-            'credit_limit' => (float) ($body['credit_limit'] ?? 0),
+            'credit_limit' => $creditLimit,
             'balance' => $initialBalance,
         ]);
         $id = (int) $this->pdo->lastInsertId();
@@ -105,28 +138,123 @@ class CustomerController
     {
         $claims = AuthMiddleware::authenticate();
         PermissionMiddleware::require($claims, 'customers.manage');
+        if (!ctype_digit($id) || (int) $id <= 0) {
+            Response::error('Invalid customer ID', 422);
+        }
+        $custId = (int) $id;
+
+        $existingStmt = $this->pdo->prepare('SELECT * FROM customers WHERE id = :id');
+        $existingStmt->execute(['id' => $custId]);
+        $existing = $existingStmt->fetch();
+        if (!$existing) {
+            Response::error('Customer not found', 404);
+        }
+
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
+        $name = array_key_exists('name', $body) ? trim((string) $body['name']) : $existing['name'];
+        if ($name === '') {
+            Response::error('Customer name is required', 422);
+        }
+
+        $phone = array_key_exists('phone', $body)
+            ? (trim((string) ($body['phone'] ?? '')) !== '' ? trim((string) $body['phone']) : null)
+            : $existing['phone'];
+        $email = array_key_exists('email', $body)
+            ? (trim((string) ($body['email'] ?? '')) !== '' ? trim((string) $body['email']) : null)
+            : $existing['email'];
+        $address = array_key_exists('address', $body)
+            ? (trim((string) ($body['address'] ?? '')) !== '' ? trim((string) $body['address']) : null)
+            : $existing['address'];
+        $gstin = array_key_exists('gstin', $body)
+            ? (trim((string) ($body['gstin'] ?? '')) !== '' ? trim((string) $body['gstin']) : null)
+            : $existing['gstin'];
+
+        if ($email !== null && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            Response::error('Invalid email address', 422);
+        }
+
+        if ($phone !== null) {
+            $dup = $this->pdo->prepare('SELECT id FROM customers WHERE phone = :phone AND id != :id LIMIT 1');
+            $dup->execute(['phone' => $phone, 'id' => $custId]);
+            if ($dup->fetchColumn()) {
+                Response::error('A customer with this phone number already exists', 422);
+            }
+        }
+
+        $creditLimit = array_key_exists('credit_limit', $body)
+            ? (float) $body['credit_limit']
+            : (float) $existing['credit_limit'];
+        $openingBalance = array_key_exists('opening_balance', $body)
+            ? (float) $body['opening_balance']
+            : (float) $existing['opening_balance'];
+
+        if ($openingBalance < 0) {
+            Response::error('Opening balance cannot be negative', 422);
+        }
+        if ($creditLimit < 0) {
+            Response::error('Credit limit cannot be negative', 422);
+        }
+
+        $openingDelta = $openingBalance - (float) $existing['opening_balance'];
+        $balance = array_key_exists('balance', $body)
+            ? (float) $body['balance']
+            : max(0.0, (float) $existing['balance'] + $openingDelta);
 
         $stmt = $this->pdo->prepare(
             'UPDATE customers SET name = :name, phone = :phone, email = :email,
              address = :address, gstin = :gstin, credit_limit = :credit_limit,
-             opening_balance = :opening_balance
+             opening_balance = :opening_balance, balance = :balance
              WHERE id = :id'
         );
         $stmt->execute([
-            'name' => $body['name'] ?? '',
-            'phone' => $body['phone'] ?? null,
-            'email' => $body['email'] ?? null,
-            'address' => $body['address'] ?? null,
-            'gstin' => $body['gstin'] ?? null,
-            'credit_limit' => (float) ($body['credit_limit'] ?? 0),
-            'opening_balance' => (float) ($body['opening_balance'] ?? 0),
-            'id' => $id,
+            'name' => $name,
+            'phone' => $phone,
+            'email' => $email,
+            'address' => $address,
+            'gstin' => $gstin,
+            'credit_limit' => $creditLimit,
+            'opening_balance' => $openingBalance,
+            'balance' => round($balance, 2),
+            'id' => $custId,
         ]);
 
         $fetch = $this->pdo->prepare('SELECT * FROM customers WHERE id = :id');
-        $fetch->execute(['id' => $id]);
+        $fetch->execute(['id' => $custId]);
         Response::json($fetch->fetch());
+    }
+
+    public function destroy(string $id): void
+    {
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'customers.manage');
+        if (!ctype_digit($id) || (int) $id <= 0) {
+            Response::error('Invalid customer ID', 422);
+        }
+        $custId = (int) $id;
+
+        $existing = $this->pdo->prepare('SELECT id FROM customers WHERE id = :id');
+        $existing->execute(['id' => $custId]);
+        if (!$existing->fetchColumn()) {
+            Response::error('Customer not found', 404);
+        }
+
+        $checks = [
+            'SELECT COUNT(*) FROM invoices WHERE customer_id = :id',
+            'SELECT COUNT(*) FROM customer_payments WHERE customer_id = :id',
+            'SELECT COUNT(*) FROM orders WHERE customer_id = :id',
+        ];
+        foreach ($checks as $sql) {
+            try {
+                $chk = $this->pdo->prepare($sql);
+                $chk->execute(['id' => $custId]);
+                if ((int) $chk->fetchColumn() > 0) {
+                    Response::error('Cannot delete customer because linked invoices, payments, or orders exist.', 422);
+                }
+            } catch (\Throwable) {}
+        }
+
+        $this->pdo->prepare('DELETE FROM customers WHERE id = :id')->execute(['id' => $custId]);
+        Response::json(['ok' => true]);
     }
 
     /** Idempotent by uuid — safe to replay from the offline outbox. */
@@ -139,6 +267,11 @@ class CustomerController
             Response::json($result, $status);
         } catch (PermissionDeniedException $e) {
             Response::error($e->getMessage(), 403);
+        } catch (ValidationException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\RuntimeException $e) {
+            $status = stripos($e->getMessage(), 'not found') !== false ? 404 : 422;
+            Response::error($e->getMessage(), $status);
         } catch (\Throwable $e) {
             Response::error($e->getMessage(), 500);
         }
@@ -150,7 +283,7 @@ class CustomerController
         PermissionMiddleware::requireOrThrow($claims, 'customers.manage');
         $amount = (float) ($body['amount'] ?? 0);
         if ($amount <= 0) {
-            throw new \RuntimeException('Amount must be positive');
+            throw new ValidationException('Amount must be positive');
         }
 
         $cpayUuid = $body['uuid'] ?? UuidHelper::v4();
@@ -166,7 +299,6 @@ class CustomerController
             $stmt->execute(['id' => $id]);
             $c = $stmt->fetch();
             if (!$c) {
-                $this->pdo->rollBack();
                 throw new \RuntimeException('Customer not found');
             }
 
@@ -233,6 +365,7 @@ class CustomerController
                 'amount' => $amount,
                 'notes' => $body['notes'] ?? 'Manual customer credit collection',
             ]);
+            $paymentId = (int) $this->pdo->lastInsertId();
 
             // If extra amount was paid above outstanding debt, record directly in income table for profit & reporting!
             if ($extraIncome > 0) {
@@ -260,12 +393,14 @@ class CustomerController
             $this->pdo->commit();
             return [[
                 'ok' => true,
-                'payment_id' => (int) $this->pdo->lastInsertId(),
+                'payment_id' => $paymentId,
                 'uuid' => $cpayUuid,
                 'extra_income_credited' => $extraIncome,
             ], 201];
         } catch (\Throwable $e) {
-            $this->pdo->rollBack();
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
             throw $e;
         }
     }

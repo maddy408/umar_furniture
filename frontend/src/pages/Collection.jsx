@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import api from '../config/api';
 import { useSettings } from '../hooks/useSettings';
 import { formatCurrency } from '../utils/currency';
-import { fetchWithCache, submitOffline } from '../utils/offlineData';
+import { fetchWithCache, submitOffline, withPendingRows } from '../utils/offlineData';
 import { newUuid, applyLocalCustomerBalanceDelta } from '../db/db';
 import {
   Users,
@@ -72,7 +72,7 @@ export default function Collection() {
     setHistoryLoading(true);
     try {
       const { data } = await fetchWithCache('/customer-payments', 'customer_payments');
-      setPaymentsHistory(data);
+      setPaymentsHistory(await withPendingRows('customer_payment', data));
     } catch (err) {
       console.error(err);
     } finally {

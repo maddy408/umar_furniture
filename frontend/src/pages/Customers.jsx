@@ -142,8 +142,12 @@ export default function Customers() {
   };
 
   const recordPayment = async () => {
-    if (!paying || !payAmount) return;
+    if (!paying) return;
     const amount = Number(payAmount);
+    if (!amount || amount <= 0) {
+      alert('Please enter a valid payment amount greater than zero');
+      return;
+    }
     const uuid = newUuid();
     const payload = { customer_id: paying.id, amount, payment_method_id: 1, uuid };
     try {
