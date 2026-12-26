@@ -115,14 +115,14 @@ export default function MasterSettings() {
                 : 'text-[#5A6B82] hover:bg-[#E6F2EB]'
             }`}
           >
-            General Settings
+            {t('settings.tab_general')}
           </button>
           <Link
             to="/users"
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#5A6B82] dark:text-[#94A3B8] hover:text-[#0B4228] dark:hover:text-[#D4AF37] hover:bg-[#E6F2EB] dark:hover:bg-[#1A2A3D] transition-colors"
           >
             <UsersIcon className="w-3.5 h-3.5" />
-            <span>Users & Roles</span>
+            <span>{t('nav.users')}</span>
           </Link>
           <button
             type="button"
@@ -133,7 +133,7 @@ export default function MasterSettings() {
                 : 'text-[#5A6B82] hover:bg-[#E6F2EB]'
             }`}
           >
-            Bank Account
+            {t('settings.tab_bank')}
           </button>
           <button
             type="button"
@@ -144,7 +144,7 @@ export default function MasterSettings() {
                 : 'text-[#5A6B82] hover:bg-[#E6F2EB]'
             }`}
           >
-            Tax Rates
+            {t('settings.tab_tax_rates')}
           </button>
           <button
             type="button"
@@ -155,7 +155,7 @@ export default function MasterSettings() {
                 : 'text-[#5A6B82] hover:bg-[#E6F2EB]'
             }`}
           >
-            Payment Methods
+            {t('settings.tab_payment_methods')}
           </button>
         </div>
 
@@ -166,7 +166,7 @@ export default function MasterSettings() {
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-[#121E2C] border border-[#DCE5EF] dark:border-[#22354B] text-[#1C2736] dark:text-[#F1F5F9] text-xs font-bold hover:bg-[#E6F2EB] dark:hover:bg-[#1A2A3D] hover:border-[#0B4228] dark:hover:border-[#D4AF37] transition-all shadow-xs"
           >
             <UsersIcon className="w-4 h-4 text-[#0B4228] dark:text-[#D4AF37]" />
-            <span>Manage Users & Roles</span>
+            <span>{t('nav.users')}</span>
           </Link>
 
           {saved && (
@@ -188,7 +188,7 @@ export default function MasterSettings() {
           <section className="water-glass-card p-6 rounded-3xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-black text-[#0B3D2E] dark:text-[#F5E18E]">
-                {bankForm.id ? 'Edit Bank Account' : 'Register Bank Account'}
+                {bankForm.id ? t('settings.edit_bank_account') : t('settings.register_bank_account')}
               </h2>
               {bankForm.id && (
                 <button
@@ -199,7 +199,7 @@ export default function MasterSettings() {
                   }}
                   className="text-xs font-semibold text-[#5A6B82] hover:underline"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               )}
             </div>
@@ -211,7 +211,7 @@ export default function MasterSettings() {
             <div className="space-y-3 text-xs">
               <div>
                 <label className="block font-bold text-[#1C2736] dark:text-[#94A3B8] mb-1">
-                  Account Name (Display Title) *
+                  {t('settings.account_name')} *
                 </label>
                 <input
                   value={bankForm.account_name}
@@ -222,7 +222,7 @@ export default function MasterSettings() {
               </div>
               <div>
                 <label className="block font-bold text-[#1C2736] dark:text-[#94A3B8] mb-1">
-                  Bank Name *
+                  {t('settings.bank_name')} *
                 </label>
                 <input
                   value={bankForm.bank_name}
@@ -233,7 +233,7 @@ export default function MasterSettings() {
               </div>
               <div>
                 <label className="block font-bold text-[#1C2736] dark:text-[#94A3B8] mb-1">
-                  Account Number
+                  {t('settings.account_number')}
                 </label>
                 <input
                   value={bankForm.account_number}
@@ -259,7 +259,7 @@ export default function MasterSettings() {
                 onClick={async () => {
                   setBankError('');
                   if (!bankForm.account_name.trim() || !bankForm.bank_name.trim()) {
-                    setBankError('Please enter Account Name and Bank Name');
+                    setBankError(t('settings.bank_required_error'));
                     return;
                   }
                   try {
@@ -274,12 +274,12 @@ export default function MasterSettings() {
                     setAccounts(next);
                     setBankForm({ id: null, account_name: '', bank_name: '', account_number: '', opening_balance: '' });
                   } catch (err) {
-                    setBankError(err.response?.data?.error || 'Failed to save bank account');
+                    setBankError(err.response?.data?.error || t('settings.bank_save_failed'));
                   }
                 }}
                 className="w-full py-3 rounded-full bg-gradient-to-r from-[#F1D27A] to-[#D4AF37] text-[#0B3D2E] font-black text-xs shadow-md cursor-pointer"
               >
-                {bankForm.id ? 'Save Bank Account' : '+ Register Account'}
+                {bankForm.id ? t('settings.save_bank_account') : t('settings.register_account_btn')}
               </button>
             </div>
           </section>
@@ -287,7 +287,7 @@ export default function MasterSettings() {
           {/* Registered Accounts List */}
           <section className="water-glass-card p-6 rounded-3xl space-y-3">
             <h2 className="text-base font-black text-[#0B3D2E] dark:text-[#F5E18E]">
-              Registered Accounts &amp; Office Cash ({accounts.length})
+              {t('settings.registered_accounts', { count: accounts.length })}
             </h2>
             <div className="space-y-2.5">
               {accounts.map((acc) => {

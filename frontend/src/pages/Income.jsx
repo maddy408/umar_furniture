@@ -60,7 +60,7 @@ export default function Income() {
     e.preventDefault();
     const amt = Number(form.amount);
     if (!amt || amt <= 0) {
-      alert('Amount must be greater than zero');
+      alert(t('income.amount_positive_error'));
       return;
     }
     setSubmitting(true);
@@ -172,14 +172,14 @@ export default function Income() {
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#5A6B82] dark:text-[#94A3B8] hover:text-[#0B4228] dark:hover:text-[#D4AF37] hover:bg-[#E6F2EB] dark:hover:bg-[#1A2A3D] transition-colors"
         >
           <ArrowDownCircle className="w-3.5 h-3.5" />
-          <span>Expenses</span>
+          <span>{t('nav.expenses')}</span>
         </Link>
         <Link
           to="/income"
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#0B4228] text-white dark:bg-[#D4AF37] dark:text-[#0B131E] shadow-xs"
         >
           <ArrowUpCircle className="w-3.5 h-3.5" />
-          <span>Income</span>
+          <span>{t('nav.income')}</span>
         </Link>
       </div>
       <div className="lg:col-span-2 space-y-3">
@@ -190,7 +190,7 @@ export default function Income() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search income..."
+              placeholder={t('income.search_placeholder')}
               className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] focus:outline-none"
             />
           </div>
@@ -236,7 +236,7 @@ export default function Income() {
               {filteredRows.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-3 py-6 text-center text-[#5A6B82] text-xs">
-                    No income records found
+                    {t('income.no_records')}
                   </td>
                 </tr>
               )}
@@ -247,7 +247,7 @@ export default function Income() {
       <form onSubmit={submit} className="rounded-xl bg-white dark:bg-[#121E2C] p-4 shadow-sm border border-[#DCE5EF] dark:border-[#22354B] space-y-3 self-start">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold text-sm">
-            {isEditing ? 'Edit Income' : t('income.add_income')}
+            {isEditing ? t('income.edit_income') : t('income.add_income')}
           </h2>
           {isEditing && (
             <button
@@ -255,7 +255,7 @@ export default function Income() {
               onClick={resetForm}
               className="text-xs text-[#5A6B82] hover:text-[#1C2736] flex items-center gap-1"
             >
-              <X className="w-3.5 h-3.5" /> Cancel
+              <X className="w-3.5 h-3.5" /> {t('common.cancel')}
             </button>
           )}
         </div>

@@ -387,11 +387,12 @@ export default function MasterData() {
           className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold tracking-wide transition-colors bg-white dark:bg-[#121E2C] text-[#5A6B82] dark:text-[#94A3B8] hover:bg-[#E6F2EB] dark:hover:bg-[#1A2A3D] border border-[#DCE5EF] dark:border-[#22354B]"
         >
           <Package className="w-4 h-4" />
-          <span>All Products</span>
+          <span>{t('nav.products')}</span>
         </Link>
         {TABS.map((tItem) => {
           const Icon = tItem.icon;
           const active = tab === tItem.id;
+          const tabLabel = t(`master_data.tabs.${tItem.id}`, { defaultValue: tItem.label });
           return (
             <button
               key={tItem.id}
@@ -403,7 +404,7 @@ export default function MasterData() {
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span>{tItem.label}</span>
+              <span>{tabLabel}</span>
             </button>
           );
         })}

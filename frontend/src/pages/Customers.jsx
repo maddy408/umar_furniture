@@ -178,14 +178,14 @@ export default function Customers() {
           }`}
         >
           <Users className="w-3.5 h-3.5" />
-          <span>Customers</span>
+          <span>{t('nav.customers')}</span>
         </Link>
         <Link
           to="/collections"
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#5A6B82] dark:text-[#94A3B8] hover:text-[#0B4228] dark:hover:text-[#D4AF37] hover:bg-[#E6F2EB] dark:hover:bg-[#1A2A3D] transition-colors"
         >
           <Wallet className="w-3.5 h-3.5" />
-          <span>Collection</span>
+          <span>{t('nav.collection')}</span>
         </Link>
         <button
           type="button"
@@ -196,7 +196,7 @@ export default function Customers() {
               : 'text-[#5A6B82] dark:text-[#94A3B8] hover:text-[#0B4228] hover:bg-[#E6F2EB]'
           }`}
         >
-          <span>WhatsApp Broadcast</span>
+          <span>{t('customers.whatsapp_broadcast')}</span>
         </button>
         <button
           type="button"
@@ -207,7 +207,7 @@ export default function Customers() {
               : 'text-[#5A6B82] dark:text-[#94A3B8] hover:text-[#0B4228] hover:bg-[#E6F2EB]'
           }`}
         >
-          <span>Daily & Offer Posters</span>
+          <span>{t('customers.daily_offer_posters')}</span>
         </button>
       </div>
       {showBroadcast ? (
@@ -230,7 +230,7 @@ export default function Customers() {
             </h1>
             <p className="text-xs text-[#5A6B82]">Manage directory, opening balances & receivables</p>
             {offline && (
-              <p className="text-[10px] font-semibold text-amber-600 mt-0.5">Offline — showing last synced data</p>
+              <p className="text-[10px] font-semibold text-amber-600 mt-0.5">{t('nav.offline_showing_cached')}</p>
             )}
           </div>
 
@@ -239,7 +239,7 @@ export default function Customers() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, phone..."
+              placeholder={t('customers.search_placeholder')}
               className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] text-xs focus:ring-1 focus:ring-[#0B4228] focus:outline-none"
             />
           </div>
@@ -250,8 +250,8 @@ export default function Customers() {
             <thead className="bg-[#F4F7FB] dark:bg-[#1A2A3D] text-left font-semibold text-[#5A6B82] dark:text-[#94A3B8]">
               <tr>
                 <th className="px-3.5 py-2.5">{t('common.name')}</th>
-                <th className="px-3.5 py-2.5">Contact Info</th>
-                <th className="px-3.5 py-2.5 text-right">Credit Limit</th>
+                <th className="px-3.5 py-2.5">{t('customers.contact_info')}</th>
+                <th className="px-3.5 py-2.5 text-right">{t('customers.credit_limit')}</th>
                 <th className="px-3.5 py-2.5 text-right">{t('customers.balance')}</th>
                 <th className="px-3.5 py-2.5 text-center">{t('common.actions')}</th>
               </tr>
@@ -324,7 +324,7 @@ export default function Customers() {
               {filteredCustomers.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-3 py-8 text-center text-[#5A6B82] dark:text-[#94A3B8]">
-                    No customers found
+                    {t('customers.no_customers')}
                   </td>
                 </tr>
               )}
@@ -338,7 +338,7 @@ export default function Customers() {
         <div className="flex items-center justify-between pb-2 border-b border-[#DCE5EF] dark:border-[#22354B]">
           <h2 className="font-bold text-sm flex items-center gap-2">
             <Plus className="w-4 h-4 text-[#0B4228] dark:text-[#D4AF37]" />
-            {isEditing ? 'Edit Customer' : t('customers.add_customer')}
+            {isEditing ? t('customers.edit_customer') : t('customers.add_customer')}
           </h2>
           {isEditing && (
             <button
@@ -481,16 +481,16 @@ export default function Customers() {
           <div className="w-full max-w-sm rounded-xl bg-white dark:bg-[#121E2C] p-5 shadow-2xl border border-[#DCE5EF] dark:border-[#22354B]">
             <h3 className="mb-1 font-bold text-sm text-[#1C2736] dark:text-[#F1F5F9] flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-emerald-500" />
-              Collect Payment — {paying.name}
+              {t('customers.collect_payment')} — {paying.name}
             </h3>
             <p className="text-xs text-[#5A6B82] mb-3">
-              Outstanding Due: <span className="font-bold text-[#0B4228] dark:text-[#D4AF37]">{formatCurrency(paying.balance, currency)}</span>
+              {t('customers.outstanding_due')}: <span className="font-bold text-[#0B4228] dark:text-[#D4AF37]">{formatCurrency(paying.balance, currency)}</span>
             </p>
             <input
               type="number"
               value={payAmount}
               onChange={(e) => setPayAmount(e.target.value)}
-              placeholder="Enter received amount"
+              placeholder={t('customers.enter_received_amount')}
               className="mb-4 w-full rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-transparent px-3 py-2 text-sm focus:ring-1 focus:ring-emerald-500 focus:outline-none"
             />
             <div className="flex gap-2 text-xs">
@@ -498,13 +498,13 @@ export default function Customers() {
                 onClick={recordPayment}
                 className="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold py-2 text-white shadow-sm transition-colors"
               >
-                Record Payment
+                {t('customers.record_payment')}
               </button>
               <button
                 onClick={() => setPaying(null)}
                 className="flex-1 rounded-lg border border-[#DCE5EF] dark:border-[#22354B] py-2 hover:bg-[#E6F2EB] dark:hover:bg-[#1A2A3D]"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
             </div>
           </div>

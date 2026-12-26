@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Factory, Truck, Building2, Plus, Calendar, CheckCircle2, XCircle, Edit2, Trash2, Printer, MessageCircle, Wallet, Tag } from 'lucide-react';
 import api from '../config/api';
 import { useSettings } from '../hooks/useSettings';
@@ -22,6 +23,7 @@ function localToday() {
 }
 
 export default function ManufacturingDelivery() {
+  const { t } = useTranslation();
   const { settings } = useSettings();
   const currency = settings?.currency_symbol || '₹';
 
@@ -283,10 +285,10 @@ export default function ManufacturingDelivery() {
         <div>
           <h1 className="text-xl font-black text-[#0B3D2E] dark:text-[#F5E18E] flex items-center gap-2">
             <Factory className="w-5 h-5" />
-            <span>Manufacturing &amp; B2B Delivery</span>
+            <span>{t('manufacturing.title')}</span>
           </h1>
           <p className="text-xs text-[#5A6B82] dark:text-[#94A3B8]">
-            Manage Sofa Manufacturing, Particle Board &amp; Electronics company supplies and delivery schedules
+            {t('manufacturing.subtitle')}
           </p>
         </div>
 
@@ -302,7 +304,7 @@ export default function ManufacturingDelivery() {
                   : 'bg-white dark:bg-[#121E2C] text-[#5A6B82] border border-[#DCE5EF] dark:border-[#22354B]'
               }`}
             >
-              {d.label}
+              {t(`manufacturing.div_${d.id}`)}
             </button>
           ))}
         </div>
@@ -464,14 +466,14 @@ export default function ManufacturingDelivery() {
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-black text-[#0B3D2E] dark:text-[#F5E18E] flex items-center gap-1.5">
               <Truck className="w-4 h-4" />
-              <span>{editingOrderId ? 'Edit Delivery Order' : 'New Delivery Order'}</span>
+              <span>{editingOrderId ? t('manufacturing.edit_delivery_order') : t('manufacturing.new_delivery_order')}</span>
             </h2>
             <button
               type="button"
               onClick={() => setShowCompanyModal(true)}
               className="px-2.5 py-1 rounded-lg bg-[#0B3D2E] text-[#F5E18E] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
             >
-              <Building2 className="w-3 h-3" /> + Add Company
+              <Building2 className="w-3 h-3" /> {t('manufacturing.add_company')}
             </button>
           </div>
 
@@ -609,7 +611,7 @@ export default function ManufacturingDelivery() {
             type="submit"
             className="w-full py-2.5 rounded-full bg-gradient-to-r from-[#F1D27A] to-[#D4AF37] text-[#0B3D2E] font-black text-xs shadow-md cursor-pointer"
           >
-            {editingOrderId ? 'Update Delivery Order' : 'Create Delivery Order'}
+            {editingOrderId ? t('manufacturing.update_order') : t('manufacturing.create_order')}
           </button>
         </form>
 

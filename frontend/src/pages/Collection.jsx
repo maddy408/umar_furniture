@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import { useSettings } from '../hooks/useSettings';
 import { formatCurrency } from '../utils/currency';
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 
 export default function Collection() {
+  const { t } = useTranslation();
   const { settings } = useSettings();
   const currency = settings?.currency_symbol || '₹';
 
@@ -223,7 +225,7 @@ export default function Collection() {
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#5A6B82] dark:text-[#94A3B8] hover:text-[#0B4228] dark:hover:text-[#D4AF37] hover:bg-[#E6F2EB] dark:hover:bg-[#1A2A3D] transition-colors"
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Customers</span>
+            <span>{t('nav.customers')}</span>
           </Link>
           <div className="inline-flex p-1 rounded-2xl bg-[#E6F2EB]/60 dark:bg-[#1A2A3D]/60 border border-white/60">
             <button
@@ -236,7 +238,7 @@ export default function Collection() {
               }`}
             >
               <Wallet className="w-3.5 h-3.5" />
-              <span>Credit Collection</span>
+              <span>{t('collection.credit_collection')}</span>
             </button>
             <button
               type="button"
@@ -251,7 +253,7 @@ export default function Collection() {
               }`}
             >
               <History className="w-3.5 h-3.5" />
-              <span>Collection History</span>
+              <span>{t('collection.collection_history')}</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
                 {paymentsHistory.length}
               </span>
@@ -262,13 +264,13 @@ export default function Collection() {
         {/* Quick Summary Pill */}
         <div className="flex items-center gap-2">
           <div className="water-glass-pill px-3 py-1.5 rounded-xl text-xs font-semibold text-[#5A6B82] dark:text-[#94A3B8]">
-            <span>Total Debtor Balance: </span>
+            <span>{t('collection.total_debtor_balance')}: </span>
             <span className="font-black text-rose-600 dark:text-rose-400">
               {formatCurrency(totalReceivable, currency)}
             </span>
           </div>
           <div className="water-glass-pill px-3 py-1.5 rounded-xl text-xs font-semibold text-[#5A6B82] dark:text-[#94A3B8]">
-            <span>Total Collected: </span>
+            <span>{t('collection.total_collected')}: </span>
             <span className="font-black text-emerald-600 dark:text-emerald-400">
               {formatCurrency(totalCollectedHistory, currency)}
             </span>
@@ -285,14 +287,14 @@ export default function Collection() {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-black text-[#1C2736] dark:text-[#F1F5F9]">
-                    Select Debtor Customer
+                    {t('collection.select_debtor')}
                   </h2>
                   <p className="text-[11px] text-[#5A6B82] dark:text-[#94A3B8]">
-                    {debtorCount} customers currently owe credit balance
+                    {t('collection.debtor_count_sub', { count: debtorCount })}
                   </p>
                 </div>
                 <span className="text-xs font-bold text-rose-600 bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1 rounded-full border border-rose-200/50">
-                  {formatCurrency(totalReceivable, currency)} Due
+                  {formatCurrency(totalReceivable, currency)} {t('collection.due')}
                 </span>
               </div>
 
@@ -554,7 +556,7 @@ export default function Collection() {
                         className="btn-luminous-blue flex-1 py-3.5 rounded-2xl font-black text-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50 hover:scale-[1.01] active:scale-95"
                       >
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>{submitting ? 'Recording...' : `Record Payment (${formatCurrency(Number(amount || 0), currency)})`}</span>
+                        <span>{submitting ? t('collection.recording') : `${t('collection.record_payment_btn')} (${formatCurrency(Number(amount || 0), currency)})`}</span>
                       </button>
                       <button
                         type="button"
@@ -564,7 +566,7 @@ export default function Collection() {
                         }}
                         className="px-5 py-3.5 rounded-2xl border border-[#DCE5EF] dark:border-[#22354B] text-xs font-semibold text-[#5A6B82] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                       >
-                        Clear
+                        {t('collection.clear')}
                       </button>
                     </div>
                   </form>
@@ -572,9 +574,9 @@ export default function Collection() {
               ) : (
                 <div className="py-24 text-center text-[#5A6B82] space-y-3">
                   <Wallet className="w-14 h-14 mx-auto text-[#0284C7] dark:text-[#38BDF8] stroke-[1.5]" />
-                  <h3 className="font-bold text-base text-[#1C2736] dark:text-[#F1F5F9]">No Customer Selected</h3>
+                  <h3 className="font-bold text-base text-[#1C2736] dark:text-[#F1F5F9]">{t('collection.no_customer_selected')}</h3>
                   <p className="text-xs max-w-sm mx-auto">
-                    Select any debtor customer from the left list to record a partial or full credit settlement.
+                    {t('collection.no_customer_hint')}
                   </p>
                 </div>
               )}
@@ -589,10 +591,10 @@ export default function Collection() {
               <div>
                 <h2 className="text-base font-black text-[#1C2736] dark:text-[#F1F5F9] flex items-center gap-2">
                   <History className="w-4 h-4 text-[#0284C7]" />
-                  <span>Settled Credit Collections History</span>
+                  <span>{t('collection.history_title')}</span>
                 </h2>
                 <p className="text-xs text-[#5A6B82] dark:text-[#94A3B8]">
-                  Complete ledger of all past credit collections, receipts, and income allocations.
+                  {t('collection.history_subtitle')}
                 </p>
               </div>
 
@@ -601,7 +603,7 @@ export default function Collection() {
                 <Search className="w-4 h-4 absolute left-3 top-2.5 text-[#5A6B82]" />
                 <input
                   type="text"
-                  placeholder="Search receipt, customer, notes..."
+                  placeholder={t('collection.search_history')}
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-[#F4F7FB] dark:bg-[#0B131E] focus:outline-none focus:ring-1 focus:ring-[#0B4228]"
@@ -614,14 +616,14 @@ export default function Collection() {
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="border-b border-[#DCE5EF] dark:border-[#22354B] text-[#5A6B82] dark:text-[#94A3B8] font-bold uppercase tracking-wider text-[10px]">
-                    <th className="py-3 px-3">Receipt #</th>
-                    <th className="py-3 px-3">Date & Time</th>
-                    <th className="py-3 px-3">Customer</th>
-                    <th className="py-3 px-3">Payment Mode</th>
-                    <th className="py-3 px-3">Allocated Bill</th>
-                    <th className="py-3 px-3">Notes</th>
-                    <th className="py-3 px-3 text-right">Amount Collected</th>
-                    <th className="py-3 px-3 text-center">Receipt Print</th>
+                    <th className="py-3 px-3">{t('collection.receipt_no')}</th>
+                    <th className="py-3 px-3">{t('collection.date_time')}</th>
+                    <th className="py-3 px-3">{t('reports.cols.customer')}</th>
+                    <th className="py-3 px-3">{t('collection.payment_mode')}</th>
+                    <th className="py-3 px-3">{t('collection.allocated_bill')}</th>
+                    <th className="py-3 px-3">{t('common.notes')}</th>
+                    <th className="py-3 px-3 text-right">{t('collection.amount_collected_col')}</th>
+                    <th className="py-3 px-3 text-center">{t('collection.receipt_print')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#DCE5EF]/60 dark:divide-[#22354B]/60">
@@ -681,7 +683,7 @@ export default function Collection() {
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-[#1A2A3D] border border-[#DCE5EF] dark:border-[#22354B] text-[#0B4228] dark:text-[#D4AF37] hover:bg-[#0B4228] hover:text-white dark:hover:bg-[#D4AF37] dark:hover:text-[#0B131E] font-bold text-xs shadow-xs transition-all"
                           >
                             <Printer className="w-3.5 h-3.5" />
-                            <span>Print Receipt</span>
+                            <span>{t('collection.print_receipt')}</span>
                           </button>
                         </td>
                       </tr>
@@ -711,44 +713,44 @@ export default function Collection() {
                 <h3 className="font-black text-base uppercase tracking-wider">{settings.company_name || 'UNIVERSAL POS'}</h3>
                 <div className="text-[10px] text-slate-500">{settings.company_address || 'Store Location'}</div>
                 <div className="text-[11px] font-bold text-[#0B4228] border-y border-dashed border-slate-300 py-1 my-2">
-                  CREDIT COLLECTION PAYMENT RECEIPT
+                  {t('collection.receipt_header')}
                 </div>
               </div>
 
               <div className="space-y-1 pt-1 text-[11px]">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Receipt Ref:</span>
+                  <span className="text-slate-500">{t('collection.receipt_ref')}:</span>
                   <span className="font-bold">RCP-COL-{printPayment.id}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Date & Time:</span>
+                  <span className="text-slate-500">{t('collection.date_time')}:</span>
                   <span>{new Date(printPayment.created_at).toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Customer:</span>
+                  <span className="text-slate-500">{t('reports.cols.customer')}:</span>
                   <span className="font-bold">{printPayment.customer_name}</span>
                 </div>
                 {printPayment.customer_phone && (
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Phone:</span>
+                    <span className="text-slate-500">{t('common.phone')}:</span>
                     <span>{printPayment.customer_phone}</span>
                   </div>
                 )}
                 {printPayment.invoice_no && (
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Allocated Invoice:</span>
+                    <span className="text-slate-500">{t('collection.allocated_bill')}:</span>
                     <span className="font-bold">{printPayment.invoice_no}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Payment Mode:</span>
-                  <span>{printPayment.payment_method_name || 'Cash'}</span>
+                  <span className="text-slate-500">{t('collection.payment_mode')}:</span>
+                  <span>{printPayment.payment_method_name || t('pos.cash')}</span>
                 </div>
               </div>
 
               <div className="border-t border-dashed border-slate-300 pt-3">
                 <div className="flex justify-between items-center text-sm font-black">
-                  <span>TOTAL AMOUNT PAID:</span>
+                  <span>{t('collection.total_amount_paid')}:</span>
                   <span className="text-base text-emerald-700">{formatCurrency(printPayment.amount, currency)}</span>
                 </div>
               </div>
@@ -774,14 +776,14 @@ export default function Collection() {
                 className="btn-luminous-blue flex-1 py-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-md"
               >
                 <Printer className="w-4 h-4" />
-                <span>Print Document</span>
+                <span>{t('collection.print_document')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setPrintPayment(null)}
                 className="px-4 py-3 rounded-xl border border-[#DCE5EF] text-xs font-semibold text-[#5A6B82]"
               >
-                Close
+                {t('common.close')}
               </button>
             </div>
           </div>

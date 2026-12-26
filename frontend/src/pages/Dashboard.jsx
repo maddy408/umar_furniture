@@ -383,7 +383,7 @@ export default function Dashboard() {
         <div className="relative z-10 flex-shrink-0 flex flex-col sm:flex-row items-start sm:items-center gap-3">
           <div className="px-4 py-3 rounded-2xl bg-white/10 backdrop-blur-md border border-[#D4AF37]/40 space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#F5E18E]">
-              Showroom Highlights
+              {t('nav.showroom_highlights')}
             </div>
             <div className="text-xs font-semibold text-white/95 flex items-center gap-2">
               <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37]" />
@@ -398,7 +398,7 @@ export default function Dashboard() {
             className="px-5 py-3 rounded-2xl bg-gradient-to-r from-[#D4AF37] to-[#F5E18E] text-[#062115] font-black text-xs tracking-wide shadow-lg hover:scale-[1.03] active:scale-95 transition-all flex items-center gap-2"
           >
             <ShoppingCart className="w-4 h-4" />
-            <span>New Bill (POS)</span>
+            <span>{t('nav.new_bill_pos')}</span>
           </Link>
         </div>
       </div>
@@ -538,16 +538,16 @@ export default function Dashboard() {
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-black text-[#0B3D2E] dark:text-[#F5E18E] flex items-center gap-2">
                 <Truck className="w-4 h-4" />
-                <span>Manufacturing &amp; Delivery Schedule</span>
+                <span>{t('nav.mfg_delivery_schedule')}</span>
               </h2>
               <Link to="/manufacturing" className="text-xs font-bold text-[#0B3D2E] dark:text-[#D4AF37] hover:underline">
-                Manage Deliveries →
+                {t('nav.manage_deliveries')} →
               </Link>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
               <div className="p-3 rounded-2xl bg-emerald-50/70 dark:bg-[#0D2A1C] border border-emerald-200 dark:border-[#22354B]">
-                <div className="font-black text-[#0B3D2E] dark:text-[#F5E18E] mb-1.5">Today ({todayList.length})</div>
-                {todayList.length === 0 ? <div className="text-[#5A6B82]">No deliveries today</div> : todayList.slice(0, 4).map((o) => (
+                <div className="font-black text-[#0B3D2E] dark:text-[#F5E18E] mb-1.5">{t('nav.today_label')} ({todayList.length})</div>
+                {todayList.length === 0 ? <div className="text-[#5A6B82]">{t('nav.no_deliveries_today')}</div> : todayList.slice(0, 4).map((o) => (
                   <div key={o.id} className="py-1 border-t border-emerald-200/50 flex justify-between">
                     <span className="font-bold truncate">{o.company_name}</span>
                     <span>{o.product_name} × {o.qty}</span>
@@ -555,8 +555,8 @@ export default function Dashboard() {
                 ))}
               </div>
               <div className="p-3 rounded-2xl bg-amber-50/70 dark:bg-[#0D2A1C] border border-amber-200 dark:border-[#22354B]">
-                <div className="font-black text-amber-800 dark:text-[#F5E18E] mb-1.5">Tomorrow ({tmrwList.length})</div>
-                {tmrwList.length === 0 ? <div className="text-[#5A6B82]">No deliveries tomorrow</div> : tmrwList.slice(0, 4).map((o) => (
+                <div className="font-black text-amber-800 dark:text-[#F5E18E] mb-1.5">{t('nav.tomorrow_label')} ({tmrwList.length})</div>
+                {tmrwList.length === 0 ? <div className="text-[#5A6B82]">{t('nav.no_deliveries_tomorrow')}</div> : tmrwList.slice(0, 4).map((o) => (
                   <div key={o.id} className="py-1 border-t border-amber-200/50 flex justify-between">
                     <span className="font-bold truncate">{o.company_name}</span>
                     <span>{o.product_name} × {o.qty}</span>
@@ -564,8 +564,8 @@ export default function Dashboard() {
                 ))}
               </div>
               <div className="p-3 rounded-2xl bg-[#F4F7FB] dark:bg-[#0D2A1C] border border-[#DCE5EF] dark:border-[#22354B]">
-                <div className="font-black text-[#0B3D2E] dark:text-[#F5E18E] mb-1.5">Last 7 Days &amp; Upcoming ({recentOrFuture.length})</div>
-                {recentOrFuture.length === 0 ? <div className="text-[#5A6B82]">No recent/upcoming deliveries</div> : recentOrFuture.slice(0, 4).map((o) => (
+                <div className="font-black text-[#0B3D2E] dark:text-[#F5E18E] mb-1.5">{t('nav.last_7_upcoming')} ({recentOrFuture.length})</div>
+                {recentOrFuture.length === 0 ? <div className="text-[#5A6B82]">{t('nav.no_recent_deliveries')}</div> : recentOrFuture.slice(0, 4).map((o) => (
                   <div key={o.id} className="py-1 border-t border-[#DCE5EF]/60 flex justify-between">
                     <span className="font-bold truncate">{o.company_name} ({o.delivery_date})</span>
                     <span>{o.product_name} × {o.qty}</span>

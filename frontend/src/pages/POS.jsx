@@ -722,7 +722,7 @@ export default function POS() {
       await api.post('/held-bills', serverBody);
     } catch (err) {
       if (err.response) {
-        alert(err.response?.data?.error || 'Failed to hold bill');
+        alert(err.response?.data?.error || t('pos.hold_bill_failed'));
         return;
       }
       // offline fallback
@@ -847,7 +847,7 @@ export default function POS() {
 
     // Validation: If Credit payment method, customer selection is mandatory!
     if (paymentMethod === 'credit' && !selectedCustomerId) {
-      alert('Please select a customer for Credit sale! Walk-in Customer cannot be given Credit.');
+      alert(t('pos.credit_customer_error'));
       setMessage('Error: Please select a customer to give Credit.');
       return;
     }
@@ -866,13 +866,13 @@ export default function POS() {
       const targetTotal = Math.round(totals.grandTotal * 100) / 100;
 
       if (Math.abs(splitTotal - targetTotal) > 0.05) {
-        alert(`Split total (${splitTotal}) must equal Grand Total (${targetTotal})! Please adjust Cash, UPI QR, or Credit amount.`);
+        alert(t('pos.split_total_error', { split: splitTotal, total: targetTotal }));
         setMessage(`Split total (${splitTotal}) does not match Grand Total (${targetTotal})`);
         return;
       }
 
       if (splitCredit > 0 && !selectedCustomerId) {
-        alert('Please select a customer because part of this Split sale is on Credit!');
+        alert(t('pos.split_credit_customer_error'));
         setMessage('Error: Customer required for credit balance.');
         return;
       }
@@ -1030,7 +1030,7 @@ export default function POS() {
           }`}
         >
           <Package className="w-4 h-4" />
-          <span>Products</span>
+          <span>{t('pos.products_tab')}</span>
         </button>
         <button
           type="button"
@@ -1042,7 +1042,7 @@ export default function POS() {
           }`}
         >
           <ShoppingCart className="w-4 h-4" />
-          <span>Bill & Cart</span>
+          <span>{t('pos.bill_cart_tab')}</span>
           {cart.length > 0 && (
             <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-white font-black">
               {cart.reduce((s, i) => s + i.qty, 0)}
@@ -1065,14 +1065,14 @@ export default function POS() {
                 onClick={() => setIsGstBill(true)}
                 className={`px-3 py-1.5 cursor-pointer transition-colors ${isGstBill ? 'bg-[#0B3D2E] text-[#F5E18E]' : 'bg-white dark:bg-[#121E2C] text-[#5A6B82]'}`}
               >
-                GST Billing
+                {t('pos.gst_billing')}
               </button>
               <button
                 type="button"
                 onClick={() => setIsGstBill(false)}
                 className={`px-3 py-1.5 cursor-pointer transition-colors ${!isGstBill ? 'bg-[#5D4037] text-[#F5E18E]' : 'bg-white dark:bg-[#121E2C] text-[#5A6B82]'}`}
               >
-                Non-GST / Estimate
+                {t('pos.non_gst_estimate')}
               </button>
             </div>
 
@@ -1082,7 +1082,7 @@ export default function POS() {
               className="px-3 py-1.5 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] text-xs font-bold text-[#1C2736] dark:text-[#F1F5F9] hover:bg-[#E6F2EB] flex items-center gap-1.5 cursor-pointer"
             >
               <Clock className="w-3.5 h-3.5 text-[#0B3D2E] dark:text-[#D4AF37]" />
-              <span>Hold Bills ({heldBills.length})</span>
+              <span>{t('pos.hold_bills_count', { count: heldBills.length })}</span>
             </button>
 
             <button
@@ -1091,7 +1091,7 @@ export default function POS() {
               className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#F1D27A] to-[#D4AF37] text-[#0B3D2E] text-xs font-black flex items-center gap-1 shadow-xs cursor-pointer"
             >
               <Zap className="w-3.5 h-3.5" />
-              <span>+ Quick Sale</span>
+              <span>{t('pos.quick_sale')}</span>
             </button>
           </div>
 
@@ -1109,7 +1109,7 @@ export default function POS() {
           <div className="water-glass-card overflow-visible-card p-3 rounded-2xl relative z-30">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs font-black text-[#0B3D2E] dark:text-[#F5E18E] flex items-center gap-1.5">
-                <Package className="w-3.5 h-3.5" /> Product Selection
+                <Package className="w-3.5 h-3.5" /> {t('pos.product_selection')}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -1117,14 +1117,14 @@ export default function POS() {
                   onClick={() => setShowScannerModal(true)}
                   className="px-2 py-1 rounded-lg bg-[#0B3D2E] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <Camera className="w-3 h-3" /> Camera
+                  <Camera className="w-3 h-3" /> {t('pos.camera')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowImageOcrModal(true)}
                   className="px-2 py-1 rounded-lg border border-[#5D4037] text-[#5D4037] dark:text-[#F5E18E] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <Barcode className="w-3 h-3" /> OCR
+                  <Barcode className="w-3 h-3" /> {t('pos.ocr')}
                 </button>
               </div>
             </div>
@@ -1174,7 +1174,7 @@ export default function POS() {
                     }
                   }
                 }}
-                placeholder="Search product by name, code or barcode... (Press Enter to Add)"
+                placeholder={t('pos.search_product_enter')}
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#0B131E] text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#0B3D2E]"
               />
               {search.trim().length > 0 && filteredProducts.length > 0 && (
@@ -1221,14 +1221,14 @@ export default function POS() {
           <div className="water-glass-card overflow-visible-card p-3 rounded-2xl relative z-20">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs font-black text-[#0B3D2E] dark:text-[#F5E18E] flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5" /> Customer Selection
+                <User className="w-3.5 h-3.5" /> {t('pos.customer_selection')}
               </span>
               <button
                 type="button"
                 onClick={() => setShowNewCustomer(true)}
                 className="px-2.5 py-1 rounded-lg bg-[#0B3D2E] text-[#F5E18E] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
               >
-                <UserPlus className="w-3 h-3" /> + Add Customer
+                <UserPlus className="w-3 h-3" /> {t('pos.add_customer')}
               </button>
             </div>
             <div className="relative">
@@ -1240,7 +1240,7 @@ export default function POS() {
                   setCustomerSearch(e.target.value);
                   setCustomerDropdownOpen(true);
                 }}
-                placeholder="Search customer by name, phone or code..."
+                placeholder={t('pos.search_customer_placeholder')}
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#0B131E] text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#0B3D2E]"
               />
               {customerDropdownOpen && (
@@ -1254,7 +1254,7 @@ export default function POS() {
                     }}
                     className="w-full text-left px-3 py-2 text-xs font-bold hover:bg-[#E6F2EB] border-b"
                   >
-                    Walk-in Customer (Cash Billing)
+                    {t('pos.walk_in_cash')}
                   </button>
                   {filteredCustomers.map((c) => (
                     <button
@@ -1275,10 +1275,10 @@ export default function POS() {
               )}
             </div>
             <div className="mt-1 text-[11px] font-bold text-[#0B3D2E] dark:text-[#D4AF37] flex items-center justify-between">
-              <span>● {activeCustomer ? activeCustomer.name : 'Walk-in Customer'}</span>
+              <span>● {activeCustomer ? activeCustomer.name : t('pos.walk_in_customer')}</span>
               {activeCustomer && (
                 <span className="text-[10px] text-amber-700">
-                  Balance: {formatCurrency(activeCustomer.balance || 0, currency)}
+                  {t('pos.balance_label')}: {formatCurrency(activeCustomer.balance || 0, currency)}
                 </span>
               )}
             </div>
@@ -1289,7 +1289,7 @@ export default function POS() {
         <div className="flex-1 min-h-0 water-glass-card rounded-2xl flex flex-col overflow-hidden">
           <div className="px-3.5 py-2 border-b border-[#DCE5EF] dark:border-[#22354B] bg-[#F4F7FB]/80 dark:bg-[#1A2A3D]/60 flex items-center justify-between flex-shrink-0">
             <span className="text-xs font-black text-[#0B3D2E] dark:text-[#F5E18E]">
-              BILL ITEMS ({cart.length} ITEMS • {totals.totalItems} QTY)
+              {t('pos.bill_items_header', { items: cart.length, qty: totals.totalItems })}
             </span>
             {cart.length > 0 && (
               <button
@@ -1297,7 +1297,7 @@ export default function POS() {
                 onClick={clearCart}
                 className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
               >
-                Clear Cart
+                {t('pos.clear_cart')}
               </button>
             )}
           </div>
@@ -1306,13 +1306,13 @@ export default function POS() {
               <thead className="bg-[#F4F7FB] dark:bg-[#1A2A3D] text-left sticky top-0 z-10">
                 <tr>
                   <th className="px-3 py-2">#</th>
-                  <th className="px-3 py-2">CODE</th>
-                  <th className="px-3 py-2">PRODUCT NAME</th>
-                  <th className="px-3 py-2 text-right">MRP (₹)</th>
-                  <th className="px-3 py-2 text-right">RATE (₹)</th>
-                  <th className="px-3 py-2 text-center">QTY</th>
-                  <th className="px-3 py-2 text-right">AMOUNT (₹)</th>
-                  <th className="px-3 py-2 text-center">ACTION</th>
+                  <th className="px-3 py-2">{t('pos.code')}</th>
+                  <th className="px-3 py-2">{t('pos.product_name')}</th>
+                  <th className="px-3 py-2 text-right">{t('pos.mrp_col')} ({currency})</th>
+                  <th className="px-3 py-2 text-right">{t('pos.rate_col')} ({currency})</th>
+                  <th className="px-3 py-2 text-center">{t('pos.qty_col')}</th>
+                  <th className="px-3 py-2 text-right">{t('pos.amount_col')} ({currency})</th>
+                  <th className="px-3 py-2 text-center">{t('pos.action_col')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#DCE5EF] dark:divide-[#22354B]">
@@ -1397,8 +1397,8 @@ export default function POS() {
                   <tr>
                     <td colSpan={8} className="px-4 py-10 text-center text-[#5A6B82]">
                       <ShoppingBag className="w-8 h-8 mx-auto mb-2 opacity-40" />
-                      <div className="font-bold">No items in the bill</div>
-                      <div className="text-[11px]">Scan barcode or use the product search bar above (press Enter) to start adding items.</div>
+                      <div className="font-bold">{t('pos.no_items_bill')}</div>
+                      <div className="text-[11px]">{t('pos.no_items_hint')}</div>
                     </td>
                   </tr>
                 )}
@@ -1411,16 +1411,16 @@ export default function POS() {
         <div className="water-glass-card p-3 rounded-2xl flex-shrink-0 space-y-2">
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
             <div className="p-2 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
-              <div className="text-[10px] font-bold text-[#5A6B82]">SUBTOTAL</div>
+              <div className="text-[10px] font-bold text-[#5A6B82]">{t('pos.subtotal_label')}</div>
               <div className="font-black text-sm">{formatCurrency(totals.subtotal, currency)}</div>
             </div>
             <div className="p-2 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
-              <div className="text-[10px] font-bold text-[#5A6B82]">GST TOTAL ({isGstBill ? 'ON' : 'OFF'})</div>
+              <div className="text-[10px] font-bold text-[#5A6B82]">{t('pos.gst_total')} ({isGstBill ? t('pos.on') : t('pos.off')})</div>
               <div className="font-black text-sm">{formatCurrency(totals.tax, currency)}</div>
             </div>
             <div className="p-2 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B] flex items-center justify-between gap-1">
               <div>
-                <div className="text-[10px] font-bold text-[#5A6B82]">DISCOUNT</div>
+                <div className="text-[10px] font-bold text-[#5A6B82]">{t('pos.discount_label')}</div>
                 <div className="flex items-center gap-1 mt-0.5">
                   <button
                     type="button"
@@ -1441,7 +1441,7 @@ export default function POS() {
               </div>
             </div>
             <div className="p-2 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
-              <div className="text-[10px] font-bold text-[#5A6B82]">PAID / RECEIVED</div>
+              <div className="text-[10px] font-bold text-[#5A6B82]">{t('pos.paid_received')}</div>
               <div className="flex items-center gap-1 mt-0.5">
                 <input
                   type="number"
@@ -1452,12 +1452,12 @@ export default function POS() {
               </div>
               {Number(paidAmount || 0) > totals.grandTotal && (
                 <div className="text-[10px] font-black text-emerald-700 mt-0.5">
-                  Bal: {formatCurrency(Number(paidAmount) - totals.grandTotal, currency)}
+                  {t('pos.bal_short')}: {formatCurrency(Number(paidAmount) - totals.grandTotal, currency)}
                 </div>
               )}
             </div>
             <div className="p-2 rounded-xl bg-[#0B3D2E] text-white flex flex-col justify-center">
-              <div className="text-[10px] font-bold text-[#F5E18E]">TOTAL AMOUNT</div>
+              <div className="text-[10px] font-bold text-[#F5E18E]">{t('pos.total_amount')}</div>
               <div className="font-black text-lg text-white">{formatCurrency(totals.grandTotal, currency)}</div>
             </div>
           </div>
@@ -1465,7 +1465,7 @@ export default function POS() {
           {/* Delivery Charge, Load Charge & Delivery Date */}
           <div className="grid grid-cols-3 gap-2 mb-2">
             <div className="p-1.5 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
-              <div className="text-[10px] font-bold text-[#5A6B82]">DELIVERY CHARGE (₹)</div>
+              <div className="text-[10px] font-bold text-[#5A6B82]">{t('pos.delivery_charge')} ({currency})</div>
               <input
                 type="number"
                 min="0"
@@ -1477,7 +1477,7 @@ export default function POS() {
               />
             </div>
             <div className="p-1.5 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
-              <div className="text-[10px] font-bold text-[#5A6B82]">LOAD CHARGE (₹)</div>
+              <div className="text-[10px] font-bold text-[#5A6B82]">{t('pos.load_charge')} ({currency})</div>
               <input
                 type="number"
                 min="0"
@@ -1489,7 +1489,7 @@ export default function POS() {
               />
             </div>
             <div className="p-1.5 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
-              <div className="text-[10px] font-bold text-[#5A6B82]">DELIVERY DATE</div>
+              <div className="text-[10px] font-bold text-[#5A6B82]">{t('pos.delivery_date')}</div>
               <input
                 type="date"
                 value={deliveryDate}
@@ -1539,7 +1539,7 @@ export default function POS() {
                 disabled={cart.length === 0}
                 className="px-3 py-2 rounded-xl border border-[#5D4037] text-xs font-bold text-[#5D4037] dark:text-[#F5E18E] disabled:opacity-40 cursor-pointer"
               >
-                Hold Bill (F9)
+                {t('pos.hold_bill_f9')}
               </button>
               <button
                 type="button"
@@ -1548,7 +1548,7 @@ export default function POS() {
                 className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#0B3D2E] to-[#14633F] text-[#F5E18E] border border-[#D4AF37] font-black text-xs tracking-wide shadow-md disabled:opacity-40 cursor-pointer flex items-center gap-2"
               >
                 <Printer className="w-4 h-4" />
-                <span>Proceed to Payment & Print (F12)</span>
+                <span>{t('pos.pay_print_f12')}</span>
               </button>
             </div>
           </div>
@@ -1568,7 +1568,7 @@ export default function POS() {
                 </div>
                 <div>
                   <h3 className="font-black text-base text-[#1C2736] dark:text-[#F1F5F9]">
-                    Held Bills
+                    {t('pos.held_bills')}
                   </h3>
                   <p className="text-[10px] text-[#5A6B82] dark:text-[#94A3B8]">
                     {heldBills.length} {heldBills.length === 1 ? 'bill' : 'bills'} currently parked
@@ -1592,7 +1592,7 @@ export default function POS() {
                 >
                   <div className="min-w-0 pr-2">
                     <div className="font-extrabold text-[#1C2736] dark:text-[#F1F5F9] truncate text-xs">
-                      {b.customer_name || 'Walk-in Customer'}
+                      {b.customer_name || t('pos.walk_in_customer')}
                     </div>
                     <div className="text-[10px] text-[#5A6B82] dark:text-[#94A3B8] flex items-center gap-2 pt-0.5">
                       <span className="font-bold text-[#0B4228] dark:text-[#D4AF37]">
@@ -1751,7 +1751,7 @@ export default function POS() {
             <div className="flex items-center justify-between pb-2 border-b border-[#DCE5EF] dark:border-[#22354B]">
               <h3 className="font-bold text-sm text-[#1C2736] dark:text-[#F1F5F9] flex items-center gap-2">
                 <UserPlus className="w-4 h-4 text-[#0B4228] dark:text-[#D4AF37]" />
-                Add New Customer
+                {t('pos.new_customer')}
               </h3>
               <button onClick={() => setShowNewCustomer(false)} className="text-[#5A6B82]">
                 <X className="w-4 h-4" />
@@ -1783,13 +1783,13 @@ export default function POS() {
                   onClick={() => setShowNewCustomer(false)}
                   className="flex-1 py-2 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] text-[#5A6B82]"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="flex-1 py-2 rounded-xl bg-[#0B4228] text-white dark:bg-[#D4AF37] dark:text-[#0B131E] font-bold"
                 >
-                  Save Customer
+                  {t('common.save')}
                 </button>
               </div>
             </form>
@@ -1804,7 +1804,7 @@ export default function POS() {
             <div className="flex items-center justify-between pb-2 border-b border-[#DCE5EF] dark:border-[#22354B]">
               <h3 className="font-bold text-sm text-[#1C2736] dark:text-[#F1F5F9] flex items-center gap-2">
                 <Zap className="w-4 h-4 text-amber-500 fill-current" />
-                Quick Sale / Manual Item
+                {t('pos.quick_sale_title')}
               </h3>
               <button
                 type="button"
@@ -1818,7 +1818,7 @@ export default function POS() {
             <form onSubmit={handleAddQuickSale} className="space-y-3 text-xs">
               <div>
                 <label className="block font-semibold text-[#1C2736] dark:text-[#94A3B8] mb-1">
-                  Item Name
+                  {t('pos.item_name')}
                 </label>
                 <input
                   type="text"

@@ -597,28 +597,28 @@ export default function Products() {
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all bg-[#0B4228] text-white shadow-sm dark:bg-[#D4AF37] dark:text-[#0B131E] flex-shrink-0"
         >
           <Package className="w-4 h-4" />
-          <span>All Products</span>
+          <span>{t('nav.products')}</span>
         </Link>
         <Link
           to="/master-data?tab=categories"
           className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all text-[#5A6B82] dark:text-[#94A3B8] hover:bg-[#E6F2EB] hover:text-[#1C2736] dark:hover:bg-[#1A2A3D] dark:hover:text-[#F1F5F9] flex-shrink-0"
         >
           <Layers className="w-4 h-4" />
-          <span>Categories</span>
+          <span>{t('master_data.tabs.categories')}</span>
         </Link>
         <Link
           to="/master-data?tab=subcategories"
           className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all text-[#5A6B82] dark:text-[#94A3B8] hover:bg-[#E6F2EB] hover:text-[#1C2736] dark:hover:bg-[#1A2A3D] dark:hover:text-[#F1F5F9] flex-shrink-0"
         >
           <Layers className="w-4 h-4" />
-          <span>Subcategories</span>
+          <span>{t('reports.sales_reports_tabs.subcategory')}</span>
         </Link>
         <Link
           to="/master-data?tab=brands"
           className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all text-[#5A6B82] dark:text-[#94A3B8] hover:bg-[#E6F2EB] hover:text-[#1C2736] dark:hover:bg-[#1A2A3D] dark:hover:text-[#F1F5F9] flex-shrink-0"
         >
           <Tags className="w-4 h-4" />
-          <span>Brands</span>
+          <span>{t('master_data.tabs.brands')}</span>
         </Link>
       </div>
 
@@ -628,7 +628,7 @@ export default function Products() {
         <div className="lg:col-span-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs font-bold text-[#5A6B82] px-1">
             <div className="flex items-center gap-2 uppercase tracking-wider flex-shrink-0">
-              <span>Product Inventory ({products.length})</span>
+              <span>{t('products.title')} ({products.length})</span>
               <span className="text-[#0B4228] dark:text-[#D4AF37] capitalize text-[11px]">({businessType})</span>
             </div>
 
