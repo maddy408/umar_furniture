@@ -7,6 +7,7 @@ require_once __DIR__ . '/../config/database.php';
 
 use App\Controllers\AuditLogController;
 use App\Controllers\AuthController;
+use App\Controllers\BankAccountController;
 use App\Controllers\CategoryController;
 use App\Controllers\CustomerController;
 use App\Controllers\DashboardController;
@@ -134,12 +135,43 @@ try {
             'wallet' => 'Wallet',
             'split' => 'Split',
             'credit' => 'Credit',
+            'bank_transfer' => 'Bank Transfer',
         ];
         foreach ($requiredMethods as $code => $name) {
             if (!in_array($code, $pms, true)) {
                 $ins = $pdo->prepare('INSERT INTO payment_methods (code, name, is_active) VALUES (:c, :n, 1)');
                 $ins->execute(['c' => $code, 'n' => $name]);
             }
+        }
+    } catch (\Throwable) {}
+
+    // Ensure bank_accounts table and default Office Cash row exist
+    try {
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS bank_accounts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                uuid CHAR(36) NOT NULL UNIQUE,
+                account_name VARCHAR(100) NOT NULL,
+                bank_name VARCHAR(100) NOT NULL,
+                account_number VARCHAR(50) NULL,
+                opening_balance DECIMAL(12,2) NOT NULL DEFAULT 0,
+                balance DECIMAL(12,2) NOT NULL DEFAULT 0,
+                is_default_cash TINYINT(1) NOT NULL DEFAULT 0,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB"
+        );
+        $cnt = (int) $pdo->query('SELECT COUNT(*) FROM bank_accounts WHERE is_default_cash = 1')->fetchColumn();
+        if ($cnt === 0) {
+            $pdo->exec(
+                "INSERT INTO bank_accounts (uuid, account_name, bank_name, account_number, opening_balance, balance, is_default_cash, is_active)
+                 VALUES (UUID(), 'Office Cash', 'Cash in Hand', 'CASH-001', 0, 0, 1, 1)"
+            );
+        }
+        $expCols = $pdo->query('DESCRIBE expenses')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+        if (!in_array('bank_account_id', $expCols, true)) {
+            $pdo->exec('ALTER TABLE expenses ADD COLUMN bank_account_id INT NULL AFTER payment_method_id');
         }
     } catch (\Throwable) {}
 } catch (\Throwable) {
@@ -159,6 +191,13 @@ $settings = new SettingsController($pdo);
 $router->get('/api/settings', fn () => $settings->show());
 $router->put('/api/settings', fn () => $settings->update());
 $router->get('/api/settings/attribute-fields', fn () => $settings->attributeFields());
+
+$bankAccounts = new BankAccountController($pdo);
+$router->get('/api/bank-accounts', fn () => $bankAccounts->index());
+$router->post('/api/bank-accounts', fn () => $bankAccounts->store());
+$router->put('/api/bank-accounts/{id}', fn ($id) => $bankAccounts->update($id));
+$router->delete('/api/bank-accounts/{id}', fn ($id) => $bankAccounts->destroy($id));
+$router->post('/api/bank-accounts/{id}/adjust', fn ($id) => $bankAccounts->adjust($id));
 
 $categories = new CategoryController($pdo);
 $router->get('/api/categories', fn () => $categories->index());

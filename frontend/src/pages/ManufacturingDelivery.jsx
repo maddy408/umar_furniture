@@ -3,7 +3,7 @@ import { Factory, Truck, Building2, Plus, Calendar, CheckCircle2, XCircle, Edit2
 import api from '../config/api';
 import { useSettings } from '../hooks/useSettings';
 import { formatCurrency } from '../utils/currency';
-import { getBankAccounts, adjustBankAccountBalance } from '../utils/bankAccounts';
+import { getBankAccounts, fetchBankAccounts, adjustBankAccountBalance } from '../utils/bankAccounts';
 
 const DIVISIONS = [
   { id: 'sofa', label: 'Sofa Manufacturing' },
@@ -59,11 +59,12 @@ export default function ManufacturingDelivery() {
   const [companyForm, setCompanyForm] = useState({ name: '', phone: '', address: '' });
   const [deliveringOrder, setDeliveringOrder] = useState(null);
   const [deliveryPayForm, setDeliveryPayForm] = useState({
-    payment_method: 'office_cash',
+    account_id: String(getBankAccounts()[0]?.id || 1),
+    payment_method: 'cash',
     amount: '',
     date: new Date().toISOString().slice(0, 10),
   });
-  const [accounts] = useState(() => getBankAccounts());
+  const [accounts, setAccounts] = useState(() => getBankAccounts());
 
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [orderForm, setOrderForm] = useState({
@@ -80,6 +81,12 @@ export default function ManufacturingDelivery() {
   useEffect(() => {
     api.get('/products?business_type=furniture').then(({ data }) => {
       setProducts(Array.isArray(data) ? data : []);
+    }).catch(() => {});
+    fetchBankAccounts().then((list) => {
+      if (Array.isArray(list) && list.length > 0) {
+        setAccounts(list);
+        setDeliveryPayForm((f) => ({ ...f, account_id: String(list[0].id) }));
+      }
     }).catch(() => {});
   }, []);
 
@@ -892,7 +899,7 @@ export default function ManufacturingDelivery() {
                 )
               );
               if (amt > 0) {
-                adjustBankAccountBalance(deliveryPayForm.payment_method, amt);
+                adjustBankAccountBalance(deliveryPayForm.account_id || accounts[0]?.id, amt);
               }
               setDeliveringOrder(null);
             }}
@@ -905,10 +912,10 @@ export default function ManufacturingDelivery() {
               {deliveringOrder.company_name} — {deliveringOrder.product_name} × {deliveringOrder.qty}
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-[#5A6B82] mb-1">Payment Account / Method</label>
+              <label className="block text-[11px] font-bold text-[#5A6B82] mb-1">Cash / Bank Account</label>
               <select
-                value={deliveryPayForm.payment_method}
-                onChange={(e) => setDeliveryPayForm({ ...deliveryPayForm, payment_method: e.target.value })}
+                value={deliveryPayForm.account_id}
+                onChange={(e) => setDeliveryPayForm({ ...deliveryPayForm, account_id: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border text-xs font-semibold"
               >
                 {accounts.map((acc) => (

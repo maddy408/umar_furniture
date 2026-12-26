@@ -11,6 +11,8 @@ import {
   cacheCustomers,
   getCachedCategories,
   cacheCategories,
+  getCachedList,
+  cacheList,
   addLocalCustomer,
   enqueueOutboxItem,
   applyLocalStockDelta,
@@ -98,6 +100,7 @@ export default function POS() {
   const [selectedCategory, setSelectedCategory] = useState('all');
 
   // Payment method
+  const [paymentMethods, setPaymentMethods] = useState([]);
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paidAmount, setPaidAmount] = useState('');
   const [isGstBill, setIsGstBill] = useState(true);
@@ -195,6 +198,22 @@ export default function POS() {
   };
 
   const loadCustomers = async () => {
+    try {
+      const { data } = await api.get('/lookup/payment-methods');
+      if (Array.isArray(data)) {
+        const active = data.filter((m) => Number(m.is_active ?? 1) === 1);
+        setPaymentMethods(active);
+        cacheList('payment_methods', data).catch(() => {});
+      }
+    } catch {
+      getCachedList('payment_methods')
+        .then((cached) => {
+          if (Array.isArray(cached) && cached.length > 0) {
+            setPaymentMethods(cached.filter((m) => Number(m.is_active ?? 1) === 1));
+          }
+        })
+        .catch(() => {});
+    }
     try {
       const { data } = await api.get('/customers');
       setCustomers(data);
@@ -446,10 +465,19 @@ export default function POS() {
   const lineAddonsTotal = (line) => (line.addons || []).reduce((s, a) => s + Number(a.price), 0);
   const lineUnitWithAddons = (line) => Number(line.unit_price) + lineAddonsTotal(line);
 
+  const computeLineTax = (base, taxPercent, isInclusive) => {
+    if (!taxPercent || taxPercent <= 0) return 0;
+    if (isInclusive) {
+      return Math.round((base - base / (1 + taxPercent / 100)) * 100) / 100;
+    }
+    return Math.round(((base * taxPercent) / 100) * 100) / 100;
+  };
+
   const recalcLine = (line) => {
     const base = line.qty * lineUnitWithAddons(line);
-    const taxAmount = Math.round(((base * (line.tax_percent || 0)) / 100) * 100) / 100;
-    return { ...line, tax_amount: taxAmount };
+    const isInclusive = Boolean(Number(line.tax_inclusive ?? settings?.tax_inclusive ?? 0));
+    const taxAmount = computeLineTax(base, Number(line.tax_percent || 0), isInclusive);
+    return { ...line, tax_inclusive: isInclusive ? 1 : 0, tax_amount: taxAmount };
   };
 
   const addToCart = (product, serial = null, variant = null, selectedAddons = [], qtyToAdd = 1) => {
@@ -463,6 +491,7 @@ export default function POS() {
       }
     }
     const taxPercent = Number(product.tax_percent || 0);
+    const isInclusive = Boolean(Number(product.tax_inclusive ?? settings?.tax_inclusive ?? 0));
     // Do not auto-apply MRP-to-selling-price difference as cart discount; only manual discount applies
     const discountPercent = 0;
     const discountAmount = 0;
@@ -483,7 +512,8 @@ export default function POS() {
           discount_percent: discountPercent,
           discount_amount: discountAmount,
           tax_percent: taxPercent,
-          tax_amount: Math.round(((unitPrice * taxPercent) / 100) * 100) / 100,
+          tax_inclusive: isInclusive ? 1 : 0,
+          tax_amount: computeLineTax(unitPrice, taxPercent, isInclusive),
         },
       ]);
       setProducts((prev) =>
@@ -502,7 +532,7 @@ export default function POS() {
       if (existing) {
         return c.map((l) => (l.key === existing.key ? recalcLine({ ...l, qty: l.qty + qtyToAdd }) : l));
       }
-      const taxAmount = Math.round(((unitPrice * qtyToAdd * taxPercent) / 100) * 100) / 100;
+      const taxAmount = computeLineTax(unitPrice * qtyToAdd, taxPercent, isInclusive);
       return [
         ...c,
         {
@@ -520,6 +550,7 @@ export default function POS() {
           discount_percent: discountPercent,
           discount_amount: discountAmount,
           tax_percent: taxPercent,
+          tax_inclusive: isInclusive ? 1 : 0,
           tax_amount: taxAmount,
           addons: selectedAddons,
         },
@@ -639,8 +670,11 @@ export default function POS() {
     couponDiscount = Math.min(couponDiscount, subtotal);
 
     const tax = isGstBill ? cart.reduce((s, l) => s + (l.tax_amount || 0), 0) : 0;
+    const exclusiveTaxToAdd = isGstBill
+      ? cart.reduce((s, l) => s + (Number(l.tax_inclusive ?? settings?.tax_inclusive ?? 0) ? 0 : (l.tax_amount || 0)), 0)
+      : 0;
     const extraCharges = Number(deliveryCharge || 0) + Number(loadCharge || 0);
-    const grandTotal = Math.max(0, Math.round((subtotal - itemDiscount - couponDiscount + tax + extraCharges) * 100) / 100);
+    const grandTotal = Math.max(0, Math.round((subtotal - itemDiscount - couponDiscount + exclusiveTaxToAdd + extraCharges) * 100) / 100);
 
     return { totalItems, subtotal, itemDiscount, couponDiscount, tax, extraCharges, grandTotal };
   }, [cart, discountType, discountValue, isGstBill, deliveryCharge, loadCharge]);
@@ -874,18 +908,24 @@ export default function POS() {
       status: 'completed',
       source: 'offline',
       payments: paymentsPayload,
-      items: cart.map((l) => ({
-        product_id: l.product_id,
-        variant_id: l.variant_id || null,
-        serial_id: l.serial_id || null,
-        product_name_snapshot: l.product_name,
-        qty: l.qty,
-        unit_price: l.unit_price,
-        discount_amount: (l.discount_amount || 0) * (l.qty || 1),
-        tax_amount: isGstBill ? Number(l.tax_amount || 0) : 0,
-        line_total: l.qty * lineUnitWithAddons(l),
-        addons: l.addons || [],
-      })),
+      items: cart.map((l) => {
+        const isInc = isGstBill && Boolean(Number(l.tax_inclusive ?? settings?.tax_inclusive ?? 0)) && Number(l.tax_percent || 0) > 0;
+        const netUnitPrice = isInc
+          ? Math.round((Number(l.unit_price) / (1 + Number(l.tax_percent) / 100)) * 100) / 100
+          : Number(l.unit_price);
+        return {
+          product_id: l.product_id,
+          variant_id: l.variant_id || null,
+          serial_id: l.serial_id || null,
+          product_name_snapshot: l.product_name,
+          qty: l.qty,
+          unit_price: netUnitPrice,
+          discount_amount: (l.discount_amount || 0) * (l.qty || 1),
+          tax_amount: isGstBill ? Number(l.tax_amount || 0) : 0,
+          line_total: l.qty * lineUnitWithAddons(l),
+          addons: l.addons || [],
+        };
+      }),
       created_at: createdAt,
     };
 
@@ -1462,16 +1502,21 @@ export default function POS() {
           {/* Payment Method & Proceed Button */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1">
-              {[
-                { id: 'cash', label: 'Cash (Alt+1)' },
-                { id: 'upi', label: 'UPI QR (Alt+2)' },
-                { id: 'card', label: 'Card (Alt+3)' },
-                { id: 'wallet', label: 'Wallet (Alt+4)' },
-                { id: 'net_banking', label: 'Net Banking' },
-                { id: 'cheque', label: 'Cheque' },
-                { id: 'split', label: 'Split (Alt+5)' },
-                { id: 'credit', label: 'Credit (Alt+6)' },
-              ].map((m) => (
+              {(paymentMethods.length > 0
+                ? paymentMethods.map((m) => {
+                    const shortcuts = { cash: 'Alt+1', upi: 'Alt+2', card: 'Alt+3', wallet: 'Alt+4', split: 'Alt+5', credit: 'Alt+6' };
+                    return { id: m.code, label: shortcuts[m.code] ? `${m.name} (${shortcuts[m.code]})` : m.name };
+                  })
+                : [
+                    { id: 'cash', label: 'Cash (Alt+1)' },
+                    { id: 'upi', label: 'UPI QR (Alt+2)' },
+                    { id: 'card', label: 'Card (Alt+3)' },
+                    { id: 'wallet', label: 'Wallet (Alt+4)' },
+                    { id: 'bank_transfer', label: 'Bank Transfer' },
+                    { id: 'split', label: 'Split (Alt+5)' },
+                    { id: 'credit', label: 'Credit (Alt+6)' },
+                  ]
+              ).map((m) => (
                 <button
                   key={m.id}
                   type="button"

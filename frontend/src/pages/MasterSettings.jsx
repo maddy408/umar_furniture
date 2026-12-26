@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '../hooks/useSettings';
 import { useTheme } from '../theme/ThemeProvider';
-import { getBankAccounts, registerBankAccount } from '../utils/bankAccounts';
+import { fetchBankAccounts, registerBankAccount, updateBankAccount, deleteBankAccount } from '../utils/bankAccounts';
+import TaxRatesPanel from '../components/settings/TaxRatesPanel';
+import PaymentMethodsPanel from '../components/settings/PaymentMethodsPanel';
 import { changeLanguage } from '../i18n';
 import { getAllOutboxItems, retryOutboxItem, discardOutboxItem } from '../db/db';
 import { syncNow, subscribeSyncStatus, refreshPendingCount } from '../db/syncService';
-import { Settings, Building, Receipt, Globe, Printer, RefreshCw, CheckCircle2, Users as UsersIcon } from 'lucide-react';
+import { Settings, Building, Receipt, Globe, Printer, RefreshCw, CheckCircle2, Users as UsersIcon, Edit2, Trash2, Power, PowerOff } from 'lucide-react';
 
 const BUSINESS_TYPES = ['furniture'];
 
@@ -20,13 +22,37 @@ export default function MasterSettings() {
   const [confirmSwitch, setConfirmSwitch] = useState(null);
   const [outbox, setOutbox] = useState([]);
   const [syncStatus, setSyncStatus] = useState(null);
-  const [accounts, setAccounts] = useState(() => getBankAccounts());
-  const [bankForm, setBankForm] = useState({ account_name: '', bank_name: '', account_number: '', opening_balance: '' });
-  const [activeTab, setActiveTab] = useState('general'); // 'general' | 'bank'
+  const [accounts, setAccounts] = useState([]);
+  const [bankForm, setBankForm] = useState({ id: null, account_name: '', bank_name: '', account_number: '', opening_balance: '' });
+  const [bankError, setBankError] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const VALID_TABS = ['general', 'bank', 'tax_rates', 'payment_methods'];
+  const rawTab = searchParams.get('tab') || 'general';
+  const [activeTab, setActiveTab] = useState(VALID_TABS.includes(rawTab) ? rawTab : 'general');
+
+  const selectTab = (tabId) => {
+    setActiveTab(tabId);
+    if (tabId === 'general') {
+      setSearchParams({});
+    } else {
+      setSearchParams({ tab: tabId });
+    }
+  };
+
+  useEffect(() => {
+    const qTab = searchParams.get('tab') || 'general';
+    const normalized = VALID_TABS.includes(qTab) ? qTab : 'general';
+    if (normalized !== activeTab) {
+      setActiveTab(normalized);
+    }
+  }, [searchParams]);
+
+  const loadAccounts = () => fetchBankAccounts({ all: true }).then(setAccounts).catch(() => {});
 
   const loadOutbox = () => getAllOutboxItems().then(setOutbox);
 
   useEffect(() => {
+    loadAccounts();
     loadOutbox();
     const unsub = subscribeSyncStatus((s) => {
       setSyncStatus(s);
@@ -79,10 +105,10 @@ export default function MasterSettings() {
       {/* Settings Navigation & Top Actions in One Line */}
       <div className="flex items-center justify-between gap-4 border-b border-[#DCE5EF] dark:border-[#22354B] pb-3">
         {/* Left: Navigation Tabs */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setActiveTab('general')}
+            onClick={() => selectTab('general')}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-xs cursor-pointer ${
               activeTab === 'general'
                 ? 'bg-[#0B4228] text-white dark:bg-[#D4AF37] dark:text-[#0B131E]'
@@ -100,7 +126,7 @@ export default function MasterSettings() {
           </Link>
           <button
             type="button"
-            onClick={() => setActiveTab('bank')}
+            onClick={() => selectTab('bank')}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-xs cursor-pointer ${
               activeTab === 'bank'
                 ? 'bg-[#0B4228] text-white dark:bg-[#D4AF37] dark:text-[#0B131E]'
@@ -108,6 +134,28 @@ export default function MasterSettings() {
             }`}
           >
             Bank Account
+          </button>
+          <button
+            type="button"
+            onClick={() => selectTab('tax_rates')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-xs cursor-pointer ${
+              activeTab === 'tax_rates'
+                ? 'bg-[#0B4228] text-white dark:bg-[#D4AF37] dark:text-[#0B131E]'
+                : 'text-[#5A6B82] hover:bg-[#E6F2EB]'
+            }`}
+          >
+            Tax Rates
+          </button>
+          <button
+            type="button"
+            onClick={() => selectTab('payment_methods')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-xs cursor-pointer ${
+              activeTab === 'payment_methods'
+                ? 'bg-[#0B4228] text-white dark:bg-[#D4AF37] dark:text-[#0B131E]'
+                : 'text-[#5A6B82] hover:bg-[#E6F2EB]'
+            }`}
+          >
+            Payment Methods
           </button>
         </div>
 
@@ -130,13 +178,36 @@ export default function MasterSettings() {
         </div>
       </div>
 
-      {activeTab === 'bank' ? (
+      {activeTab === 'tax_rates' ? (
+        <TaxRatesPanel />
+      ) : activeTab === 'payment_methods' ? (
+        <PaymentMethodsPanel />
+      ) : activeTab === 'bank' ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Register Bank Account Card */}
+          {/* Register / Edit Bank Account Card */}
           <section className="water-glass-card p-6 rounded-3xl space-y-4">
-            <h2 className="text-base font-black text-[#0B3D2E] dark:text-[#F5E18E]">
-              Register Bank Account
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-black text-[#0B3D2E] dark:text-[#F5E18E]">
+                {bankForm.id ? 'Edit Bank Account' : 'Register Bank Account'}
+              </h2>
+              {bankForm.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBankForm({ id: null, account_name: '', bank_name: '', account_number: '', opening_balance: '' });
+                    setBankError('');
+                  }}
+                  className="text-xs font-semibold text-[#5A6B82] hover:underline"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+            {bankError && (
+              <div className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 text-xs text-red-600 font-semibold">
+                {bankError}
+              </div>
+            )}
             <div className="space-y-3 text-xs">
               <div>
                 <label className="block font-bold text-[#1C2736] dark:text-[#94A3B8] mb-1">
@@ -185,18 +256,30 @@ export default function MasterSettings() {
               </div>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  setBankError('');
                   if (!bankForm.account_name.trim() || !bankForm.bank_name.trim()) {
-                    alert('Please enter Account Name and Bank Name');
+                    setBankError('Please enter Account Name and Bank Name');
                     return;
                   }
-                  const next = registerBankAccount(bankForm);
-                  setAccounts(next);
-                  setBankForm({ account_name: '', bank_name: '', account_number: '', opening_balance: '' });
+                  try {
+                    const next = bankForm.id
+                      ? await updateBankAccount(bankForm.id, {
+                          account_name: bankForm.account_name.trim(),
+                          bank_name: bankForm.bank_name.trim(),
+                          account_number: bankForm.account_number?.trim() || '',
+                          opening_balance: Number(bankForm.opening_balance || 0),
+                        })
+                      : await registerBankAccount(bankForm);
+                    setAccounts(next);
+                    setBankForm({ id: null, account_name: '', bank_name: '', account_number: '', opening_balance: '' });
+                  } catch (err) {
+                    setBankError(err.response?.data?.error || 'Failed to save bank account');
+                  }
                 }}
                 className="w-full py-3 rounded-full bg-gradient-to-r from-[#F1D27A] to-[#D4AF37] text-[#0B3D2E] font-black text-xs shadow-md cursor-pointer"
               >
-                + Register Account
+                {bankForm.id ? 'Save Bank Account' : '+ Register Account'}
               </button>
             </div>
           </section>
@@ -207,17 +290,77 @@ export default function MasterSettings() {
               Registered Accounts &amp; Office Cash ({accounts.length})
             </h2>
             <div className="space-y-2.5">
-              {accounts.map((acc) => (
-                <div key={acc.id} className="p-3.5 rounded-2xl bg-white dark:bg-[#121E2C] border border-[#DCE5EF] flex items-center justify-between">
-                  <div>
-                    <div className="font-bold text-sm text-[#0B3D2E] dark:text-[#F5E18E]">{acc.account_name}</div>
-                    <div className="text-xs text-[#5A6B82]">{acc.bank_name} • {acc.account_number}</div>
+              {accounts.map((acc) => {
+                const active = Number(acc.is_active ?? 1) === 1;
+                return (
+                  <div key={acc.id} className={`p-3.5 rounded-2xl bg-white dark:bg-[#121E2C] border border-[#DCE5EF] flex items-center justify-between gap-2 ${!active ? 'opacity-60' : ''}`}>
+                    <div>
+                      <div className="font-bold text-sm text-[#0B3D2E] dark:text-[#F5E18E] flex items-center gap-2">
+                        <span>{acc.account_name}</span>
+                        {!active && <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">Inactive</span>}
+                      </div>
+                      <div className="text-xs text-[#5A6B82]">{acc.bank_name} • {acc.account_number || '—'}</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="text-base font-black text-[#0B3D2E] dark:text-[#D4AF37] mr-2">
+                        ₹{Number(acc.balance || 0).toFixed(2)}
+                      </div>
+                      <button
+                        type="button"
+                        title="Edit Account"
+                        onClick={() => {
+                          setBankError('');
+                          setBankForm({
+                            id: acc.id,
+                            account_name: acc.account_name,
+                            bank_name: acc.bank_name,
+                            account_number: acc.account_number || '',
+                            opening_balance: String(acc.opening_balance ?? 0),
+                          });
+                        }}
+                        className="p-1.5 rounded-lg text-[#0B4228] dark:text-[#D4AF37] hover:bg-[#E6F2EB] dark:hover:bg-[#1A2A3D]"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                      {!Number(acc.is_default_cash) && (
+                        <>
+                          <button
+                            type="button"
+                            title={active ? 'Deactivate Account' : 'Reactivate Account'}
+                            onClick={async () => {
+                              try {
+                                const next = await updateBankAccount(acc.id, { is_active: active ? 0 : 1 });
+                                setAccounts(next);
+                              } catch (err) {
+                                alert(err.response?.data?.error || 'Failed to update status');
+                              }
+                            }}
+                            className={`p-1.5 rounded-lg ${active ? 'text-amber-600 hover:bg-amber-50' : 'text-emerald-600 hover:bg-emerald-50'}`}
+                          >
+                            {active ? <PowerOff className="w-3.5 h-3.5" /> : <Power className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete Account"
+                            onClick={async () => {
+                              if (!confirm('Delete this bank account?')) return;
+                              try {
+                                const next = await deleteBankAccount(acc.id);
+                                setAccounts(next);
+                              } catch (err) {
+                                alert(err.response?.data?.error || 'Failed to delete bank account');
+                              }
+                            }}
+                            className="p-1.5 rounded-lg text-red-500 hover:bg-red-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-base font-black text-[#0B3D2E] dark:text-[#D4AF37]">
-                    ₹{Number(acc.balance || 0).toFixed(2)}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         </div>

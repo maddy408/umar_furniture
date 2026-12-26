@@ -1,7 +1,7 @@
 import { openDB } from 'idb';
 
 const DB_NAME = 'universal_pos_offline';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 // Every business entity list that a screen needs to keep working offline.
 // Each gets its own keyPath:'id' object store via the generic helpers below —
@@ -10,7 +10,7 @@ const GENERIC_STORES = [
   'suppliers', 'purchases', 'invoices', 'expenses', 'income',
   'customer_payments', 'supplier_payments', 'orders', 'van_orders',
   'day_returns', 'vehicles', 'brands', 'units', 'tax_rates', 'payment_methods',
-  'audit_log',
+  'bank_accounts', 'audit_log',
 ];
 
 let dbPromise = null;
@@ -52,6 +52,11 @@ export function getDb() {
             if (!db.objectStoreNames.contains(name)) {
               db.createObjectStore(name, { keyPath: 'id' });
             }
+          }
+        }
+        if (oldVersion < 5) {
+          if (!db.objectStoreNames.contains('bank_accounts')) {
+            db.createObjectStore('bank_accounts', { keyPath: 'id' });
           }
         }
       },

@@ -29,6 +29,7 @@ export default function Purchases() {
   const [purchases, setPurchases] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [products, setProducts] = useState([]);
+  const [paymentMethods, setPaymentMethods] = useState([]);
   const [search, setSearch] = useState('');
   const [supplierId, setSupplierId] = useState('');
   const [items, setItems] = useState([{ product_id: '', qty: 1, unit_price: '', mrp: '', discount: 0, serials_text: '' }]);
@@ -111,6 +112,10 @@ export default function Purchases() {
 
   useEffect(() => {
     fetchWithCache('/suppliers', 'suppliers').then(({ data }) => setSuppliers(data)).catch(() => {});
+    fetchWithCache('/lookup/payment-methods', 'payment_methods').then(({ data }) => {
+      const active = (Array.isArray(data) ? data : []).filter((m) => Number(m.is_active ?? 1) === 1 && m.code !== 'credit');
+      setPaymentMethods(active);
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -1047,12 +1052,18 @@ export default function Purchases() {
                   onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })}
                   className="w-full rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-3 py-2 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
                 >
-                  <option value="cash">Cash</option>
-                  <option value="bank_transfer">Bank Transfer / NEFT</option>
-                  <option value="upi">UPI / GPay / PhonePe</option>
-                  <option value="card">Debit / Credit Card</option>
-                  <option value="cheque">Cheque</option>
-                  <option value="split">Split (Cash + UPI)</option>
+                  {(paymentMethods.length > 0
+                    ? paymentMethods
+                    : [
+                        { code: 'cash', name: 'Cash' },
+                        { code: 'bank_transfer', name: 'Bank Transfer' },
+                        { code: 'upi', name: 'UPI' },
+                        { code: 'card', name: 'Card' },
+                        { code: 'split', name: 'Split' },
+                      ]
+                  ).map((m) => (
+                    <option key={m.code} value={m.code}>{m.name}</option>
+                  ))}
                 </select>
               </div>
 

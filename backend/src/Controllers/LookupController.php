@@ -153,10 +153,39 @@ class LookupController
                 if ($body['name'] === '') {
                     Response::error('Tax rate name is required', 422);
                 }
+                $sql = 'SELECT id FROM tax_rates WHERE LOWER(name) = LOWER(:name)' . ($excludeId ? ' AND id != :id' : '');
+                $stmt = $this->pdo->prepare($sql);
+                $params = ['name' => $body['name']];
+                if ($excludeId) $params['id'] = $excludeId;
+                $stmt->execute($params);
+                if ($stmt->fetchColumn()) {
+                    Response::error('Tax rate name already exists', 422);
+                }
             }
             if (array_key_exists('percent', $body)) {
                 if (!is_numeric($body['percent']) || (float) $body['percent'] < 0 || (float) $body['percent'] > 100) {
                     Response::error('Tax rate percent must be between 0 and 100', 422);
+                }
+            }
+        } elseif ($key === 'payment-methods') {
+            if (array_key_exists('code', $body)) {
+                $body['code'] = strtolower(trim((string) $body['code']));
+                if ($body['code'] === '') {
+                    Response::error('Payment method code is required', 422);
+                }
+                $sql = 'SELECT id FROM payment_methods WHERE LOWER(code) = LOWER(:code)' . ($excludeId ? ' AND id != :id' : '');
+                $stmt = $this->pdo->prepare($sql);
+                $params = ['code' => $body['code']];
+                if ($excludeId) $params['id'] = $excludeId;
+                $stmt->execute($params);
+                if ($stmt->fetchColumn()) {
+                    Response::error('Payment method code already exists', 422);
+                }
+            }
+            if (array_key_exists('name', $body)) {
+                $body['name'] = trim((string) $body['name']);
+                if ($body['name'] === '') {
+                    Response::error('Payment method name is required', 422);
                 }
             }
         }
@@ -216,7 +245,30 @@ class LookupController
         $claims = AuthMiddleware::authenticate();
         PermissionMiddleware::require($claims, $this->requiredPermission($key));
         $res = $this->resource($key);
-        $this->pdo->prepare("DELETE FROM {$res['table']} WHERE id = :id")->execute(['id' => $id]);
-        Response::json(['ok' => true]);
+
+        if ($key === 'tax-rates') {
+            $chk = $this->pdo->prepare('SELECT COUNT(*) FROM products WHERE tax_rate_id = :id');
+            $chk->execute(['id' => $id]);
+            if ((int) $chk->fetchColumn() > 0) {
+                Response::error('Cannot delete tax rate because it is referenced by existing products', 422);
+            }
+        } elseif ($key === 'payment-methods') {
+            foreach (['invoice_payments', 'supplier_payments', 'expenses', 'income'] as $refTable) {
+                try {
+                    $chk = $this->pdo->prepare("SELECT COUNT(*) FROM {$refTable} WHERE payment_method_id = :id");
+                    $chk->execute(['id' => $id]);
+                    if ((int) $chk->fetchColumn() > 0) {
+                        Response::error('Cannot delete payment method because it is referenced by existing transactions. Deactivate it instead.', 422);
+                    }
+                } catch (\Throwable) {}
+            }
+        }
+
+        try {
+            $this->pdo->prepare("DELETE FROM {$res['table']} WHERE id = :id")->execute(['id' => $id]);
+            Response::json(['ok' => true]);
+        } catch (\Throwable $e) {
+            Response::error('Cannot delete record because it is referenced by existing data', 422);
+        }
     }
 }

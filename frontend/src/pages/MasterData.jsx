@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import api from '../config/api';
 import { useSettings } from '../hooks/useSettings';
 import { fetchWithCache } from '../utils/offlineData';
+import { deleteCachedItem } from '../db/db';
 import {
   Layers,
   Package,
@@ -26,7 +27,6 @@ const TABS = [
   { id: 'subcategories', label: 'Subcategories', icon: FolderTree },
   { id: 'brands', label: 'Brands', icon: Tags },
   { id: 'units', label: 'Units', icon: Layers },
-  { id: 'tax_rates', label: 'Tax Rates', icon: Layers },
 ];
 
 export default function MasterData() {
@@ -41,6 +41,7 @@ export default function MasterData() {
   const [brandsList, setBrandsList] = useState([]);
   const [unitsList, setUnitsList] = useState([]);
   const [taxRatesList, setTaxRatesList] = useState([]);
+  const [paymentMethodsList, setPaymentMethodsList] = useState([]);
   const [isEditing, setIsEditing] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -52,6 +53,7 @@ export default function MasterData() {
   const [brandForm, setBrandForm] = useState({ id: null, name: '', business_type: '', is_active: 1 });
   const [unitForm, setUnitForm] = useState({ id: null, name: '', short_code: '' });
   const [taxForm, setTaxForm] = useState({ id: null, name: '', percent: '' });
+  const [pmForm, setPmForm] = useState({ id: null, code: '', name: '', is_active: 1 });
 
   const loadAll = async () => {
     const bt = settings?.business_type;
@@ -90,6 +92,12 @@ export default function MasterData() {
       const { data } = await fetchWithCache('/lookup/tax-rates', 'tax_rates');
       setTaxRatesList(data);
     } catch {}
+
+    // 5. Payment Methods
+    try {
+      const { data } = await fetchWithCache('/lookup/payment-methods', 'payment_methods');
+      setPaymentMethodsList(data);
+    } catch {}
   };
 
   useEffect(() => {
@@ -111,6 +119,7 @@ export default function MasterData() {
     setBrandForm({ id: null, name: '', business_type: bt, is_active: 1 });
     setUnitForm({ id: null, name: '', short_code: '' });
     setTaxForm({ id: null, name: '', percent: '' });
+    setPmForm({ id: null, code: '', name: '', is_active: 1 });
     setIsEditing(false);
     setError('');
   };
@@ -141,6 +150,8 @@ export default function MasterData() {
         return unitsList;
       case 'tax_rates':
         return taxRatesList;
+      case 'payment_methods':
+        return paymentMethodsList;
       default:
         return [];
     }
@@ -219,6 +230,16 @@ export default function MasterData() {
           await api.post('/lookup/tax-rates', payload);
           setSuccess('Tax rate created successfully!');
         }
+      } else if (tab === 'payment_methods') {
+        if (!pmForm.code.trim() || !pmForm.name.trim()) return;
+        const payload = { code: pmForm.code.trim().toLowerCase(), name: pmForm.name.trim(), is_active: pmForm.is_active };
+        if (pmForm.id) {
+          await api.put(`/lookup/payment-methods/${pmForm.id}`, payload);
+          setSuccess('Payment method updated successfully!');
+        } else {
+          await api.post('/lookup/payment-methods', payload);
+          setSuccess('Payment method created successfully!');
+        }
       }
       resetForms();
       loadAll();
@@ -257,6 +278,22 @@ export default function MasterData() {
       setUnitForm(row);
     } else if (tab === 'tax_rates') {
       setTaxForm(row);
+    } else if (tab === 'payment_methods') {
+      setPmForm({ id: row.id, code: row.code, name: row.name, is_active: row.is_active ?? 1 });
+    }
+  };
+
+  const togglePaymentMethodStatus = async (pm) => {
+    const nextStatus = (pm.is_active ?? 1) ? 0 : 1;
+    try {
+      await api.put(`/lookup/payment-methods/${pm.id}`, {
+        code: pm.code,
+        name: pm.name,
+        is_active: nextStatus,
+      });
+      loadAll();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to update status');
     }
   };
 
@@ -297,9 +334,36 @@ export default function MasterData() {
           ? `/categories/${id}`
           : tab === 'tax_rates'
           ? `/lookup/tax-rates/${id}`
+          : tab === 'payment_methods'
+          ? `/lookup/payment-methods/${id}`
           : `/lookup/${tab}/${id}`;
       await api.delete(endpoint);
-      loadAll();
+
+      const storeMap = {
+        categories: 'categories',
+        subcategories: 'categories',
+        brands: 'brands',
+        units: 'units',
+        tax_rates: 'tax_rates',
+        payment_methods: 'payment_methods',
+      };
+      if (storeMap[tab]) {
+        await deleteCachedItem(storeMap[tab], id).catch(() => {});
+      }
+
+      if (tab === 'categories' || tab === 'subcategories') {
+        setCategoriesList((prev) => prev.filter((item) => Number(item.id) !== Number(id)));
+      } else if (tab === 'brands') {
+        setBrandsList((prev) => prev.filter((item) => Number(item.id) !== Number(id)));
+      } else if (tab === 'units') {
+        setUnitsList((prev) => prev.filter((item) => Number(item.id) !== Number(id)));
+      } else if (tab === 'tax_rates') {
+        setTaxRatesList((prev) => prev.filter((item) => Number(item.id) !== Number(id)));
+      } else if (tab === 'payment_methods') {
+        setPaymentMethodsList((prev) => prev.filter((item) => Number(item.id) !== Number(id)));
+      }
+
+      await loadAll();
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to delete');
     }
@@ -562,6 +626,50 @@ export default function MasterData() {
               </>
             )}
 
+            {/* 6. PAYMENT METHODS FORM */}
+            {tab === 'payment_methods' && (
+              <>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#1C2736] dark:text-[#F1F5F9]">
+                    Code *
+                  </label>
+                  <input
+                    required
+                    disabled={!!pmForm.id}
+                    value={pmForm.code}
+                    onChange={(e) => setPmForm({ ...pmForm, code: e.target.value })}
+                    placeholder="e.g. bank_transfer, upi"
+                    className="w-full rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-[#F4F7FB] dark:bg-[#0B131E] px-3.5 py-2.5 focus:ring-1 focus:ring-[#0B4228] focus:outline-none font-mono disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#1C2736] dark:text-[#F1F5F9]">
+                    Display Name *
+                  </label>
+                  <input
+                    required
+                    value={pmForm.name}
+                    onChange={(e) => setPmForm({ ...pmForm, name: e.target.value })}
+                    placeholder="e.g. Bank Transfer"
+                    className="w-full rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-[#F4F7FB] dark:bg-[#0B131E] px-3.5 py-2.5 focus:ring-1 focus:ring-[#0B4228] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-[#1C2736] dark:text-[#F1F5F9]">
+                    Status
+                  </label>
+                  <select
+                    value={pmForm.is_active}
+                    onChange={(e) => setPmForm({ ...pmForm, is_active: Number(e.target.value) })}
+                    className="w-full rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-[#F4F7FB] dark:bg-[#0B131E] px-3.5 py-2.5 focus:ring-1 focus:ring-[#0B4228] focus:outline-none"
+                  >
+                    <option value={1}>Active</option>
+                    <option value={0}>Inactive (Deactivated)</option>
+                  </select>
+                </div>
+              </>
+            )}
+
             <div className="pt-2 flex gap-2">
               <button
                 type="submit"
@@ -621,7 +729,8 @@ export default function MasterData() {
                   {tab === 'brands' && <th className="px-3.5 py-2.5">Scope</th>}
                   {tab === 'units' && <th className="px-3.5 py-2.5">Code</th>}
                   {tab === 'tax_rates' && <th className="px-3.5 py-2.5">Rate (%)</th>}
-                  {(tab === 'categories' || tab === 'subcategories' || tab === 'brands') && (
+                  {tab === 'payment_methods' && <th className="px-3.5 py-2.5">Code</th>}
+                  {(tab === 'categories' || tab === 'subcategories' || tab === 'brands' || tab === 'payment_methods') && (
                     <th className="px-3.5 py-2.5">Status</th>
                   )}
                   <th className="px-3.5 py-2.5 text-center">Actions</th>
@@ -654,8 +763,9 @@ export default function MasterData() {
 
                       {tab === 'units' && <td className="px-3.5 py-2.5 font-mono">{r.short_code}</td>}
                       {tab === 'tax_rates' && <td className="px-3.5 py-2.5 font-bold">{r.percent}%</td>}
+                      {tab === 'payment_methods' && <td className="px-3.5 py-2.5 font-mono">{r.code}</td>}
 
-                      {(tab === 'categories' || tab === 'subcategories' || tab === 'brands') && (
+                      {(tab === 'categories' || tab === 'subcategories' || tab === 'brands' || tab === 'payment_methods') && (
                         <td className="px-3.5 py-2.5">
                           {isActive ? (
                             <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded text-[10px]">
@@ -681,11 +791,12 @@ export default function MasterData() {
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
 
-                          {(tab === 'categories' || tab === 'subcategories' || tab === 'brands') && (
+                          {(tab === 'categories' || tab === 'subcategories' || tab === 'brands' || tab === 'payment_methods') && (
                             <button
                               onClick={() => {
                                 if (tab === 'categories' || tab === 'subcategories') toggleCategoryStatus(r);
                                 else if (tab === 'brands') toggleBrandStatus(r);
+                                else if (tab === 'payment_methods') togglePaymentMethodStatus(r);
                               }}
                               title={isActive ? 'Deactivate' : 'Reactivate'}
                               className={`p-1.5 rounded-lg transition-colors ${

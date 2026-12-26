@@ -7,7 +7,7 @@ import { useSettings } from '../hooks/useSettings';
 import { formatCurrency } from '../utils/currency';
 import { enqueueOutboxItem, newUuid } from '../db/db';
 import { refreshPendingCount } from '../db/syncService';
-import { getBankAccounts, adjustBankAccountBalance } from '../utils/bankAccounts';
+import { getBankAccounts, fetchBankAccounts, adjustBankAccountBalance } from '../utils/bankAccounts';
 import { fetchWithCache } from '../utils/offlineData';
 
 const BLANK_FORM = {
@@ -42,11 +42,17 @@ export default function Expenses() {
   const [isEditing, setIsEditing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [accounts, setAccounts] = useState(() => getBankAccounts());
-  const [paidFrom, setPaidFrom] = useState('office_cash');
+  const [paidFrom, setPaidFrom] = useState(() => String(getBankAccounts()[0]?.id || 1));
 
   const load = () => fetchWithCache('/expenses', 'expenses').then(({ data }) => setRows(data)).catch(() => {});
   useEffect(() => {
     load();
+    fetchBankAccounts().then((list) => {
+      if (Array.isArray(list) && list.length > 0) {
+        setAccounts(list);
+        setPaidFrom((prev) => (list.some((a) => String(a.id) === String(prev)) ? prev : String(list[0].id)));
+      }
+    }).catch(() => {});
     fetchWithCache('/lookup/expense-categories', 'expense_categories').then(({ data }) => {
       if (Array.isArray(data) && data.length > 0) {
         const names = new Set(data.map((c) => c.name.toLowerCase()));
@@ -65,9 +71,11 @@ export default function Expenses() {
           await api.put(`/expenses/${form.id}`, {
             category_id: Number(form.category_id),
             amount: Number(form.amount),
+            bank_account_id: paidFrom ? Number(paidFrom) : null,
             notes: form.notes,
             date: form.date,
           });
+          fetchBankAccounts().then(setAccounts).catch(() => {});
         } catch {
           // If remote fails or offline, update locally in list
         }
@@ -88,12 +96,13 @@ export default function Expenses() {
         );
       } else {
         // Adding new expense
-        const payload = { uuid: newUuid(), ...form, amount: Number(form.amount) };
-        adjustBankAccountBalance(paidFrom, -Number(form.amount));
-        setAccounts(getBankAccounts());
+        const payload = { uuid: newUuid(), ...form, amount: Number(form.amount), bank_account_id: paidFrom ? Number(paidFrom) : null };
         try {
           await api.post('/expenses', payload);
+          fetchBankAccounts().then(setAccounts).catch(() => {});
         } catch {
+          adjustBankAccountBalance(paidFrom, -Number(form.amount));
+          setAccounts(getBankAccounts());
           await enqueueOutboxItem({ client_id: payload.uuid, type: 'expense', payload });
           refreshPendingCount();
           setRows((r) => [
@@ -117,6 +126,9 @@ export default function Expenses() {
       notes: r.notes || '',
       date: r.expense_date || r.date || new Date().toISOString().slice(0, 10),
     });
+    if (r.bank_account_id) {
+      setPaidFrom(String(r.bank_account_id));
+    }
     setIsEditing(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -133,6 +145,7 @@ export default function Expenses() {
     try {
       await api.delete(`/expenses/${r.id}`);
       setRows((prev) => prev.filter((item) => item.id !== r.id));
+      fetchBankAccounts().then(setAccounts).catch(() => {});
       load();
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to delete expense');

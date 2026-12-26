@@ -112,6 +112,10 @@ class SyncController
         $taxRates = $this->pdo->query('SELECT * FROM tax_rates')->fetchAll();
         $paymentMethods = $this->pdo->query('SELECT * FROM payment_methods')->fetchAll();
         $vehicles = $this->pdo->query('SELECT * FROM vehicles')->fetchAll();
+        $bankAccounts = [];
+        try {
+            $bankAccounts = $this->pdo->query('SELECT * FROM bank_accounts ORDER BY is_default_cash DESC, id ASC')->fetchAll();
+        } catch (\Throwable) {}
 
         Response::json([
             'server_time' => date('c'),
@@ -124,6 +128,7 @@ class SyncController
             'tax_rates' => $taxRates,
             'payment_methods' => $paymentMethods,
             'vehicles' => $vehicles,
+            'bank_accounts' => $bankAccounts,
             'settings' => $settings,
         ]);
     }

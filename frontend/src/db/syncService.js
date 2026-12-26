@@ -109,6 +109,7 @@ async function pullDeltas() {
   if (data.tax_rates?.length) await cacheList('tax_rates', data.tax_rates);
   if (data.payment_methods?.length) await cacheList('payment_methods', data.payment_methods);
   if (data.vehicles?.length) await cacheList('vehicles', data.vehicles);
+  if (data.bank_accounts?.length) await cacheList('bank_accounts', data.bank_accounts);
   if (data.settings) await cacheSettings(data.settings);
   await setLastSyncTime(data.server_time);
   state.lastSyncAt = data.server_time;

@@ -54,8 +54,8 @@ INSERT INTO role_permissions (role, permission_code) VALUES
 ('cashier', 'orders.view'),
 ('cashier', 'orders.create');
 
-INSERT INTO payment_methods (code, name) VALUES
-('cash', 'Cash'), ('upi', 'UPI'), ('card', 'Card'), ('credit', 'Credit');
+INSERT IGNORE INTO payment_methods (code, name) VALUES
+('cash', 'Cash'), ('upi', 'UPI'), ('card', 'Card'), ('credit', 'Credit'), ('wallet', 'Wallet'), ('split', 'Split'), ('bank_transfer', 'Bank Transfer');
 
 INSERT INTO vehicles (uuid, name, registration_no, driver_name) VALUES
 (UUID(), 'Van 1', 'TN-01-AB-1234', 'Ravi Kumar'),

@@ -82,20 +82,54 @@ class LedgerEntryController
         }
 
         $dateCol = $k['date_col'];
-        $stmt = $this->pdo->prepare(
-            "INSERT INTO {$k['table']} (uuid, category_id, amount, payment_method_id, notes, {$dateCol}, user_id)
-             VALUES (:uuid, :category_id, :amount, :payment_method_id, :notes, :date, :user_id)"
-        );
-        $stmt->execute([
-            'uuid' => $uuid,
-            'category_id' => $body['category_id'] ?? null,
-            'amount' => $amount,
-            'payment_method_id' => $body['payment_method_id'] ?? null,
-            'notes' => $body['notes'] ?? null,
-            'date' => $body['date'] ?? date('Y-m-d'),
-            'user_id' => $claims['uid'],
-        ]);
-        return [['id' => (int) $this->pdo->lastInsertId(), 'uuid' => $uuid], 201];
+        $bankAccountId = ($kind === 'expenses' && !empty($body['bank_account_id']) && ctype_digit((string) $body['bank_account_id']))
+            ? (int) $body['bank_account_id']
+            : null;
+
+        $this->pdo->beginTransaction();
+        try {
+            if ($kind === 'expenses' && $this->hasExpenseBankColumn()) {
+                $stmt = $this->pdo->prepare(
+                    "INSERT INTO {$k['table']} (uuid, category_id, amount, payment_method_id, bank_account_id, notes, {$dateCol}, user_id)
+                     VALUES (:uuid, :category_id, :amount, :payment_method_id, :bank_account_id, :notes, :date, :user_id)"
+                );
+                $stmt->execute([
+                    'uuid' => $uuid,
+                    'category_id' => $body['category_id'] ?? null,
+                    'amount' => $amount,
+                    'payment_method_id' => $body['payment_method_id'] ?? null,
+                    'bank_account_id' => $bankAccountId,
+                    'notes' => $body['notes'] ?? null,
+                    'date' => $body['date'] ?? date('Y-m-d'),
+                    'user_id' => $claims['uid'],
+                ]);
+            } else {
+                $stmt = $this->pdo->prepare(
+                    "INSERT INTO {$k['table']} (uuid, category_id, amount, payment_method_id, notes, {$dateCol}, user_id)
+                     VALUES (:uuid, :category_id, :amount, :payment_method_id, :notes, :date, :user_id)"
+                );
+                $stmt->execute([
+                    'uuid' => $uuid,
+                    'category_id' => $body['category_id'] ?? null,
+                    'amount' => $amount,
+                    'payment_method_id' => $body['payment_method_id'] ?? null,
+                    'notes' => $body['notes'] ?? null,
+                    'date' => $body['date'] ?? date('Y-m-d'),
+                    'user_id' => $claims['uid'],
+                ]);
+            }
+            $newId = (int) $this->pdo->lastInsertId();
+
+            if ($kind === 'expenses' && $bankAccountId !== null) {
+                $this->adjustBankBalance($bankAccountId, -$amount);
+            }
+
+            $this->pdo->commit();
+            return [['id' => $newId, 'uuid' => $uuid], 201];
+        } catch (\Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
     }
 
     public function update(string $kind, string $id): void
@@ -110,24 +144,69 @@ class LedgerEntryController
             Response::error('Amount must be greater than zero', 422);
         }
 
+        $oldStmt = $this->pdo->prepare("SELECT * FROM {$k['table']} WHERE id = :id");
+        $oldStmt->execute(['id' => $id]);
+        $existing = $oldStmt->fetch();
+        if (!$existing) {
+            Response::error('Record not found', 404);
+        }
+
         $dateCol = $k['date_col'];
         $dateVal = $body['date'] ?? $body[$dateCol] ?? date('Y-m-d');
-        $stmt = $this->pdo->prepare(
-            "UPDATE {$k['table']} SET
-                category_id = :category_id,
-                amount = :amount,
-                notes = :notes,
-                {$dateCol} = :date
-             WHERE id = :id"
-        );
-        $stmt->execute([
-            'category_id' => !empty($body['category_id']) ? $body['category_id'] : null,
-            'amount' => $amount,
-            'notes' => $body['notes'] ?? null,
-            'date' => $dateVal,
-            'id' => $id,
-        ]);
-        Response::json(['ok' => true]);
+        $oldBankId = !empty($existing['bank_account_id']) ? (int) $existing['bank_account_id'] : null;
+        $newBankId = array_key_exists('bank_account_id', $body)
+            ? (!empty($body['bank_account_id']) && ctype_digit((string) $body['bank_account_id']) ? (int) $body['bank_account_id'] : null)
+            : $oldBankId;
+
+        $this->pdo->beginTransaction();
+        try {
+            if ($kind === 'expenses' && $this->hasExpenseBankColumn()) {
+                $stmt = $this->pdo->prepare(
+                    "UPDATE {$k['table']} SET
+                        category_id = :category_id,
+                        amount = :amount,
+                        bank_account_id = :bank_account_id,
+                        notes = :notes,
+                        {$dateCol} = :date
+                     WHERE id = :id"
+                );
+                $stmt->execute([
+                    'category_id' => !empty($body['category_id']) ? $body['category_id'] : null,
+                    'amount' => $amount,
+                    'bank_account_id' => $newBankId,
+                    'notes' => $body['notes'] ?? null,
+                    'date' => $dateVal,
+                    'id' => $id,
+                ]);
+                if ($oldBankId !== null) {
+                    $this->adjustBankBalance($oldBankId, (float) $existing['amount']);
+                }
+                if ($newBankId !== null) {
+                    $this->adjustBankBalance($newBankId, -$amount);
+                }
+            } else {
+                $stmt = $this->pdo->prepare(
+                    "UPDATE {$k['table']} SET
+                        category_id = :category_id,
+                        amount = :amount,
+                        notes = :notes,
+                        {$dateCol} = :date
+                     WHERE id = :id"
+                );
+                $stmt->execute([
+                    'category_id' => !empty($body['category_id']) ? $body['category_id'] : null,
+                    'amount' => $amount,
+                    'notes' => $body['notes'] ?? null,
+                    'date' => $dateVal,
+                    'id' => $id,
+                ]);
+            }
+            $this->pdo->commit();
+            Response::json(['ok' => true]);
+        } catch (\Throwable $e) {
+            $this->pdo->rollBack();
+            Response::error('Failed to update record: ' . $e->getMessage(), 500);
+        }
     }
 
     public function destroy(string $kind, string $id): void
@@ -135,7 +214,45 @@ class LedgerEntryController
         $claims = AuthMiddleware::authenticate();
         PermissionMiddleware::require($claims, $this->permissionFor($kind));
         $k = self::KINDS[$kind];
-        $this->pdo->prepare("DELETE FROM {$k['table']} WHERE id = :id")->execute(['id' => $id]);
-        Response::json(['ok' => true]);
+
+        $oldStmt = $this->pdo->prepare("SELECT * FROM {$k['table']} WHERE id = :id");
+        $oldStmt->execute(['id' => $id]);
+        $existing = $oldStmt->fetch();
+        if (!$existing) {
+            Response::error('Record not found', 404);
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            if ($kind === 'expenses' && !empty($existing['bank_account_id'])) {
+                $this->adjustBankBalance((int) $existing['bank_account_id'], (float) $existing['amount']);
+            }
+            $this->pdo->prepare("DELETE FROM {$k['table']} WHERE id = :id")->execute(['id' => $id]);
+            $this->pdo->commit();
+            Response::json(['ok' => true]);
+        } catch (\Throwable $e) {
+            $this->pdo->rollBack();
+            Response::error('Failed to delete record: ' . $e->getMessage(), 500);
+        }
+    }
+
+    private function hasExpenseBankColumn(): bool
+    {
+        static $has = null;
+        if ($has === null) {
+            try {
+                $cols = $this->pdo->query('DESCRIBE expenses')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+                $has = in_array('bank_account_id', $cols, true);
+            } catch (\Throwable) {
+                $has = false;
+            }
+        }
+        return $has;
+    }
+
+    private function adjustBankBalance(int $bankAccountId, float $delta): void
+    {
+        $this->pdo->prepare('UPDATE bank_accounts SET balance = ROUND(balance + :delta, 2) WHERE id = :id')
+            ->execute(['delta' => $delta, 'id' => $bankAccountId]);
     }
 }
