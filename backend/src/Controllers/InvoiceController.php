@@ -21,7 +21,8 @@ class InvoiceController
 
     public function index(): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'pos.access');
         $cols = $this->pdo->query('DESCRIBE invoices')->fetchAll(PDO::FETCH_COLUMN) ?: [];
         $hasCustNameCol = in_array('customer_name', $cols, true);
 
@@ -87,7 +88,8 @@ class InvoiceController
 
     public function show(string $id): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'pos.access');
         $invoice = $this->fetchInvoice($this->resolveId($id));
         if (!$invoice) {
             Response::error('Invoice not found', 404);
@@ -97,7 +99,8 @@ class InvoiceController
 
     public function print(string $id): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'pos.access');
         $invoice = $this->fetchInvoice($this->resolveId($id));
         if (!$invoice) {
             Response::error('Invoice not found', 404);
@@ -179,10 +182,22 @@ class InvoiceController
             Response::error('Cancelled invoices cannot be edited', 422);
         }
 
+        $retChk = $this->pdo->prepare('SELECT COUNT(*) FROM sales_returns WHERE invoice_id = :id');
+        $retChk->execute(['id' => $invoiceId]);
+        if ((int) $retChk->fetchColumn() > 0) {
+            Response::error('Cannot edit invoice because sales returns exist for this invoice', 422);
+        }
+
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
         $items = $body['items'] ?? [];
         if (empty($items)) {
             Response::error('Invoice must have at least one item', 422);
+        }
+
+        $hasDiscount = (float) ($body['discount_amount'] ?? 0) > 0
+            || array_reduce($items, fn ($carry, $item) => $carry || (float) ($item['discount_amount'] ?? 0) > 0, false);
+        if ($hasDiscount) {
+            PermissionMiddleware::require($claims, 'pos.apply_discount');
         }
 
         $this->pdo->beginTransaction();
@@ -261,6 +276,30 @@ class InvoiceController
             $grandTotal = round($subtotal - $discountTotal + $taxTotal, 2);
 
             $paidAmount = isset($body['paid_amount']) ? (float) $body['paid_amount'] : (float) $existingInvoice['paid_amount'];
+            if (array_key_exists('payments', $body) && is_array($body['payments'])) {
+                $this->pdo->prepare('DELETE FROM invoice_payments WHERE invoice_id = :id')->execute(['id' => $invoiceId]);
+                $paymentsSum = 0.0;
+                foreach ($body['payments'] as $p) {
+                    $methodId = $this->resolvePaymentMethodId($p['payment_method'] ?? $p['code'] ?? 'cash');
+                    $amount = (float) ($p['amount'] ?? 0);
+                    if ($amount <= 0) {
+                        continue;
+                    }
+                    $paymentsSum += $amount;
+                    $this->pdo->prepare(
+                        'INSERT INTO invoice_payments (invoice_id, payment_method_id, amount, reference_no)
+                         VALUES (:invoice_id, :method_id, :amount, :ref)'
+                    )->execute([
+                        'invoice_id' => $invoiceId,
+                        'method_id' => $methodId,
+                        'amount' => $amount,
+                        'ref' => $p['reference_no'] ?? null,
+                    ]);
+                }
+                if (!isset($body['paid_amount'])) {
+                    $paidAmount = round($paymentsSum, 2);
+                }
+            }
             $balanceAmount = round(max(0, $grandTotal - $paidAmount), 2);
 
             // 5. Update invoice record
@@ -363,6 +402,12 @@ class InvoiceController
         }
         if ($invoice['status'] === 'cancelled') {
             Response::json($this->fetchInvoice($invoiceId));
+        }
+
+        $retChk = $this->pdo->prepare('SELECT COUNT(*) FROM sales_returns WHERE invoice_id = :id');
+        $retChk->execute(['id' => $invoiceId]);
+        if ((int) $retChk->fetchColumn() > 0) {
+            Response::error('Cannot cancel invoice because sales returns exist for this invoice', 422);
         }
 
         $this->pdo->beginTransaction();

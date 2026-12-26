@@ -20,7 +20,10 @@ class SalesReturnController
 
     public function index(): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        if (!PermissionMiddleware::has($claims, 'pos.sales_return') && !PermissionMiddleware::has($claims, 'pos.access')) {
+            Response::error('Forbidden — missing permission: pos.sales_return', 403);
+        }
         $stmt = $this->pdo->query(
             "SELECT sr.*, i.invoice_no FROM sales_returns sr
              JOIN invoices i ON i.id = sr.invoice_id ORDER BY sr.created_at DESC LIMIT 200"
@@ -31,7 +34,10 @@ class SalesReturnController
     /** GET /api/invoices/{id}/returnable-items — what's left to return on this invoice. */
     public function returnableItems(string $invoiceId): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        if (!PermissionMiddleware::has($claims, 'pos.sales_return') && !PermissionMiddleware::has($claims, 'pos.access')) {
+            Response::error('Forbidden — missing permission: pos.sales_return', 403);
+        }
         $stmt = $this->pdo->prepare(
             "SELECT ii.id, ii.product_name_snapshot, ii.qty, ii.unit_price, ii.line_total, ii.serial_id,
                     ii.qty - COALESCE((SELECT SUM(sri.qty) FROM sales_return_items sri WHERE sri.invoice_item_id = ii.id), 0) AS qty_returnable
@@ -60,6 +66,16 @@ class SalesReturnController
 
         $this->pdo->beginTransaction();
         try {
+            $invStmt = $this->pdo->prepare('SELECT id, customer_id, status, balance_amount FROM invoices WHERE id = :id FOR UPDATE');
+            $invStmt->execute(['id' => (int) $body['invoice_id']]);
+            $invoiceRow = $invStmt->fetch();
+            if (!$invoiceRow) {
+                throw new ValidationException('Invoice not found');
+            }
+            if ($invoiceRow['status'] === 'cancelled') {
+                throw new ValidationException('Cannot process sales return for a cancelled invoice');
+            }
+
             $totalAmount = 0.0;
             $returnId = null;
 
@@ -67,27 +83,34 @@ class SalesReturnController
                 'INSERT INTO sales_returns (uuid, invoice_id, user_id, total_amount, reason) VALUES (:uuid, :invoice_id, :user_id, 0, :reason)'
             )->execute([
                 'uuid' => $uuid,
-                'invoice_id' => $body['invoice_id'],
+                'invoice_id' => (int) $body['invoice_id'],
                 'user_id' => $claims['uid'],
                 'reason' => $body['reason'] ?? null,
             ]);
             $returnId = (int) $this->pdo->lastInsertId();
 
-            $itemStmt = $this->pdo->prepare('SELECT * FROM invoice_items WHERE id = :id');
+            $itemStmt = $this->pdo->prepare('SELECT * FROM invoice_items WHERE id = :id AND invoice_id = :iid');
+            $returnedQtyStmt = $this->pdo->prepare('SELECT COALESCE(SUM(qty), 0) FROM sales_return_items WHERE invoice_item_id = :iid');
             $insertReturnItem = $this->pdo->prepare(
                 'INSERT INTO sales_return_items (sales_return_id, invoice_item_id, qty, amount, serial_id) VALUES (:rid, :iid, :qty, :amount, :serial_id)'
             );
 
+            $batchQtyByItem = [];
             foreach ($body['items'] as $item) {
-                $itemStmt->execute(['id' => $item['invoice_item_id']]);
+                $iid = (int) ($item['invoice_item_id'] ?? 0);
+                $itemStmt->execute(['id' => $iid, 'iid' => (int) $body['invoice_id']]);
                 $invoiceItem = $itemStmt->fetch();
                 if (!$invoiceItem) {
-                    throw new ValidationException('Invoice item not found');
+                    throw new ValidationException('Invoice item not found for this invoice');
                 }
-                $qty = (float) $item['qty'];
-                if ($qty <= 0 || $qty > (float) $invoiceItem['qty']) {
-                    throw new ValidationException('Invalid return quantity for ' . $invoiceItem['product_name_snapshot']);
+                $qty = (float) ($item['qty'] ?? 0);
+                $returnedQtyStmt->execute(['iid' => $iid]);
+                $alreadyReturned = (float) $returnedQtyStmt->fetchColumn() + ($batchQtyByItem[$iid] ?? 0.0);
+                if ($qty <= 0 || ($alreadyReturned + $qty) > (float) $invoiceItem['qty'] + 0.0001) {
+                    throw new ValidationException('Return quantity exceeds remaining returnable quantity for ' . $invoiceItem['product_name_snapshot']);
                 }
+                $batchQtyByItem[$iid] = ($batchQtyByItem[$iid] ?? 0.0) + $qty;
+
                 $unitValue = (float) $invoiceItem['line_total'] / (float) $invoiceItem['qty'];
                 $amount = round($unitValue * $qty, 2);
                 $totalAmount += $amount;
@@ -125,9 +148,10 @@ class SalesReturnController
             $this->pdo->prepare('UPDATE sales_returns SET total_amount = :amt WHERE id = :id')
                 ->execute(['amt' => $totalAmount, 'id' => $returnId]);
 
-            $invoice = $this->pdo->prepare('SELECT customer_id FROM invoices WHERE id = :id');
-            $invoice->execute(['id' => $body['invoice_id']]);
-            $customerId = $invoice->fetchColumn();
+            $this->pdo->prepare('UPDATE invoices SET balance_amount = GREATEST(0, balance_amount - :amt) WHERE id = :id')
+                ->execute(['amt' => $totalAmount, 'id' => (int) $body['invoice_id']]);
+
+            $customerId = $invoiceRow['customer_id'];
             if ($customerId) {
                 $this->pdo->prepare('UPDATE customers SET balance = balance - :amt WHERE id = :id')
                     ->execute(['amt' => $totalAmount, 'id' => $customerId]);

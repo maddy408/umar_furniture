@@ -17,6 +17,11 @@ export default function InvoicePreviewModal({ invoice, settings, onClose }) {
   const [paperSize, setPaperSize] = useState('a5'); // 'a5' | 'a4' | 'thermal'
   const currency = settings?.currency_symbol || '₹';
 
+  const a4PreviewHtml = useMemo(
+    () => (invoice && paperSize === 'a4' ? buildA4TaxInvoiceHtml(invoice, settings) : ''),
+    [paperSize, invoice, settings]
+  );
+
   if (!invoice) return null;
 
   const printHtmlDocument = (html) => {
@@ -42,11 +47,6 @@ export default function InvoicePreviewModal({ invoice, settings, onClose }) {
       }, 1000);
     }, 300);
   };
-
-  const a4PreviewHtml = useMemo(
-    () => (paperSize === 'a4' ? buildA4TaxInvoiceHtml(invoice, settings) : ''),
-    [paperSize, invoice, settings]
-  );
 
   const handlePrintAdditionalBill = () => {
     const html = buildAdditionalBillHtml(invoice, settings);

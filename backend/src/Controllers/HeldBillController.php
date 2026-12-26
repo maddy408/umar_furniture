@@ -7,6 +7,7 @@ namespace App\Controllers;
 use App\Helpers\Response;
 use App\Helpers\UuidHelper;
 use App\Middleware\AuthMiddleware;
+use App\Middleware\PermissionMiddleware;
 use PDO;
 
 class HeldBillController
@@ -17,7 +18,8 @@ class HeldBillController
 
     public function index(): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'pos.access');
         $stmt = $this->pdo->query(
             'SELECT h.*, c.name AS customer_name FROM held_bills h
              LEFT JOIN customers c ON c.id = h.customer_id ORDER BY h.created_at DESC'
@@ -41,6 +43,7 @@ class HeldBillController
     /** @param array<string, mixed> $body @param array<string, mixed> $claims @return array{0: array<string, mixed>, 1: int} */
     public function createFromSync(array $body, array $claims): array
     {
+        PermissionMiddleware::requireOrThrow($claims, 'pos.access');
         $uuid = $body['uuid'] ?? UuidHelper::v4();
 
         $existing = $this->pdo->prepare('SELECT id FROM held_bills WHERE uuid = :uuid');
@@ -65,7 +68,8 @@ class HeldBillController
 
     public function destroy(string $id): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'pos.access');
         [$result, $status] = $this->destroyFromSync(['uuid' => $id]);
         Response::json($result, $status);
     }
