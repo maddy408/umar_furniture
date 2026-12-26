@@ -22,6 +22,9 @@ import {
 } from 'lucide-react';
 
 const TABS = [
+  { id: 'categories', label: 'Categories', icon: FolderPlus },
+  { id: 'subcategories', label: 'Subcategories', icon: FolderTree },
+  { id: 'brands', label: 'Brands', icon: Tags },
   { id: 'units', label: 'Units', icon: Layers },
   { id: 'tax_rates', label: 'Tax Rates', icon: Layers },
 ];
@@ -31,7 +34,7 @@ export default function MasterData() {
   const { settings } = useSettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get('tab') || 'units';
-  const initialTab = rawTab === 'tax_rates' ? 'tax_rates' : 'units';
+  const initialTab = TABS.some((item) => item.id === rawTab) ? rawTab : 'units';
 
   const [tab, setTab] = useState(initialTab);
   const [categoriesList, setCategoriesList] = useState([]);

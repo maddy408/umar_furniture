@@ -109,6 +109,59 @@ class LookupController
         return in_array($key, ['tax-rates', 'payment-methods'], true) ? 'settings.manage' : 'products.manage';
     }
 
+    private function validateLookup(string $key, array &$body, ?int $excludeId = null): void
+    {
+        if ($key === 'brands') {
+            if (array_key_exists('name', $body)) {
+                $body['name'] = trim((string) $body['name']);
+                if ($body['name'] === '') {
+                    Response::error('Brand name is required', 422);
+                }
+                $sql = 'SELECT id FROM brands WHERE LOWER(name) = LOWER(:name)' . ($excludeId ? ' AND id != :id' : '');
+                $stmt = $this->pdo->prepare($sql);
+                $params = ['name' => $body['name']];
+                if ($excludeId) $params['id'] = $excludeId;
+                $stmt->execute($params);
+                if ($stmt->fetchColumn()) {
+                    Response::error('Brand name already exists', 422);
+                }
+            }
+        } elseif ($key === 'units') {
+            if (array_key_exists('name', $body)) {
+                $body['name'] = trim((string) $body['name']);
+                if ($body['name'] === '') {
+                    Response::error('Unit name is required', 422);
+                }
+            }
+            if (array_key_exists('short_code', $body)) {
+                $body['short_code'] = trim((string) $body['short_code']);
+                if ($body['short_code'] === '') {
+                    Response::error('Unit short_code is required', 422);
+                }
+                $sql = 'SELECT id FROM units WHERE LOWER(short_code) = LOWER(:sc)' . ($excludeId ? ' AND id != :id' : '');
+                $stmt = $this->pdo->prepare($sql);
+                $params = ['sc' => $body['short_code']];
+                if ($excludeId) $params['id'] = $excludeId;
+                $stmt->execute($params);
+                if ($stmt->fetchColumn()) {
+                    Response::error('Unit short code already exists', 422);
+                }
+            }
+        } elseif ($key === 'tax-rates') {
+            if (array_key_exists('name', $body)) {
+                $body['name'] = trim((string) $body['name']);
+                if ($body['name'] === '') {
+                    Response::error('Tax rate name is required', 422);
+                }
+            }
+            if (array_key_exists('percent', $body)) {
+                if (!is_numeric($body['percent']) || (float) $body['percent'] < 0 || (float) $body['percent'] > 100) {
+                    Response::error('Tax rate percent must be between 0 and 100', 422);
+                }
+            }
+        }
+    }
+
     public function store(string $key): void
     {
         $claims = AuthMiddleware::authenticate();
@@ -118,6 +171,7 @@ class LookupController
         if (isset($body['business_type']) && $body['business_type'] === '') {
             $body['business_type'] = null;
         }
+        $this->validateLookup($key, $body);
 
         $cols = array_values(array_intersect($res['columns'], array_keys($body)));
         if (empty($cols)) {
@@ -141,6 +195,7 @@ class LookupController
         if (isset($body['business_type']) && $body['business_type'] === '') {
             $body['business_type'] = null;
         }
+        $this->validateLookup($key, $body, (int) $id);
 
         $cols = array_values(array_intersect($res['columns'], array_keys($body)));
         if (empty($cols)) {

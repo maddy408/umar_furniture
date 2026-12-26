@@ -35,8 +35,11 @@ class ProductController
             $params['bt'] = $_GET['business_type'];
         }
         if (!empty($_GET['search'])) {
-            $where .= ' AND (p.name LIKE :s OR p.barcode LIKE :s OR p.sku LIKE :s)';
-            $params['s'] = '%' . $_GET['search'] . '%';
+            $where .= ' AND (p.name LIKE :s1 OR p.barcode LIKE :s2 OR p.sku LIKE :s3)';
+            $term = '%' . $_GET['search'] . '%';
+            $params['s1'] = $term;
+            $params['s2'] = $term;
+            $params['s3'] = $term;
         }
         if (!empty($_GET['barcode'])) {
             $where .= ' AND p.barcode = :barcode';
@@ -173,60 +176,144 @@ class ProductController
         return $p;
     }
 
+    public function serials(string $id): void
+    {
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'products.view');
+        if (!ctype_digit($id) || (int) $id <= 0) {
+            Response::error('Invalid product ID', 422);
+        }
+        $prodCheck = $this->pdo->prepare('SELECT id FROM products WHERE id = :id AND is_active = 1');
+        $prodCheck->execute(['id' => (int) $id]);
+        if (!$prodCheck->fetchColumn()) {
+            Response::error('Product not found', 404);
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT id, imei1, imei2, serial_no, color, warranty_months, warranty_start, warranty_end, status, created_at
+             FROM product_serials WHERE product_id = :pid ORDER BY id DESC'
+        );
+        $stmt->execute(['pid' => (int) $id]);
+        Response::json($stmt->fetchAll());
+    }
+
     public function storeVariant(string $productId): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'products.manage');
+        if (!ctype_digit($productId) || (int) $productId <= 0) {
+            Response::error('Invalid product ID', 422);
+        }
+        $prodStmt = $this->pdo->prepare('SELECT stock_qty FROM products WHERE id = :id AND is_active = 1');
+        $prodStmt->execute(['id' => (int) $productId]);
+        $oldProductStock = $prodStmt->fetchColumn();
+        if ($oldProductStock === false) {
+            Response::error('Product not found', 404);
+        }
+
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
-        if (empty($body['variant_name'])) {
+        if (empty(trim((string) ($body['variant_name'] ?? '')))) {
             Response::error('variant_name is required', 422);
         }
+        $stockQty = (float) ($body['stock_qty'] ?? 0);
+        if ($stockQty < 0) {
+            Response::error('Variant stock_qty cannot be negative', 422);
+        }
+        if (isset($body['selling_price']) && $body['selling_price'] !== null && (float) $body['selling_price'] < 0) {
+            Response::error('Variant selling_price cannot be negative', 422);
+        }
+
         $stmt = $this->pdo->prepare(
             'INSERT INTO product_variants (product_id, variant_name, sku, attributes, price_adjustment, selling_price, barcode, image, stock_qty)
              VALUES (:pid, :name, :sku, :attributes, :price_adjustment, :selling_price, :barcode, :image, :stock_qty)'
         );
         $stmt->execute([
-            'pid' => $productId,
-            'name' => $body['variant_name'],
+            'pid' => (int) $productId,
+            'name' => trim((string) $body['variant_name']),
             'sku' => $body['sku'] ?? null,
             'attributes' => isset($body['attributes']) ? json_encode($body['attributes'], JSON_UNESCAPED_UNICODE) : null,
             'price_adjustment' => (float) ($body['price_adjustment'] ?? 0),
             'selling_price' => isset($body['selling_price']) ? (float) $body['selling_price'] : null,
             'barcode' => $body['barcode'] ?? null,
             'image' => $body['image'] ?? null,
-            'stock_qty' => (float) ($body['stock_qty'] ?? 0),
+            'stock_qty' => $stockQty,
         ]);
-        Response::json(['id' => (int) $this->pdo->lastInsertId()], 201);
+        $newId = (int) $this->pdo->lastInsertId();
+        $this->syncVariantStock((int) $productId, (float) $oldProductStock);
+        Response::json(['id' => $newId], 201);
     }
 
     public function updateVariant(string $productId, string $variantId): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'products.manage');
+        if (!ctype_digit($productId) || !ctype_digit($variantId)) {
+            Response::error('Invalid ID', 422);
+        }
+        $prodStmt = $this->pdo->prepare('SELECT stock_qty FROM products WHERE id = :id AND is_active = 1');
+        $prodStmt->execute(['id' => (int) $productId]);
+        $oldProductStock = $prodStmt->fetchColumn();
+        if ($oldProductStock === false) {
+            Response::error('Product not found', 404);
+        }
+
+        $varStmt = $this->pdo->prepare('SELECT * FROM product_variants WHERE id = :id AND product_id = :pid AND is_active = 1');
+        $varStmt->execute(['id' => (int) $variantId, 'pid' => (int) $productId]);
+        $existing = $varStmt->fetch();
+        if (!$existing) {
+            Response::error('Variant not found', 404);
+        }
+
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
+        $name = array_key_exists('variant_name', $body) ? trim((string) $body['variant_name']) : $existing['variant_name'];
+        if ($name === '') {
+            Response::error('variant_name cannot be empty', 422);
+        }
+        $stockQty = array_key_exists('stock_qty', $body) ? (float) $body['stock_qty'] : (float) $existing['stock_qty'];
+        if ($stockQty < 0) {
+            Response::error('Variant stock_qty cannot be negative', 422);
+        }
+
         $stmt = $this->pdo->prepare(
             'UPDATE product_variants SET variant_name = :name, sku = :sku, attributes = :attributes,
                 price_adjustment = :price_adjustment, selling_price = :selling_price, barcode = :barcode, image = :image, stock_qty = :stock_qty
              WHERE id = :id AND product_id = :pid'
         );
         $stmt->execute([
-            'name' => $body['variant_name'] ?? '',
-            'sku' => $body['sku'] ?? null,
-            'attributes' => isset($body['attributes']) ? json_encode($body['attributes'], JSON_UNESCAPED_UNICODE) : null,
-            'price_adjustment' => (float) ($body['price_adjustment'] ?? 0),
-            'selling_price' => isset($body['selling_price']) ? (float) $body['selling_price'] : null,
-            'barcode' => $body['barcode'] ?? null,
-            'image' => $body['image'] ?? null,
-            'stock_qty' => (float) ($body['stock_qty'] ?? 0),
-            'id' => $variantId,
-            'pid' => $productId,
+            'name' => $name,
+            'sku' => array_key_exists('sku', $body) ? $body['sku'] : $existing['sku'],
+            'attributes' => array_key_exists('attributes', $body) ? json_encode($body['attributes'], JSON_UNESCAPED_UNICODE) : $existing['attributes'],
+            'price_adjustment' => array_key_exists('price_adjustment', $body) ? (float) $body['price_adjustment'] : (float) $existing['price_adjustment'],
+            'selling_price' => array_key_exists('selling_price', $body) ? ($body['selling_price'] !== null ? (float) $body['selling_price'] : null) : $existing['selling_price'],
+            'barcode' => array_key_exists('barcode', $body) ? $body['barcode'] : $existing['barcode'],
+            'image' => array_key_exists('image', $body) ? $body['image'] : $existing['image'],
+            'stock_qty' => $stockQty,
+            'id' => (int) $variantId,
+            'pid' => (int) $productId,
         ]);
+        $this->syncVariantStock((int) $productId, (float) $oldProductStock);
         Response::json(['ok' => true]);
     }
 
     public function destroyVariant(string $productId, string $variantId): void
     {
-        AuthMiddleware::authenticate();
-        $this->pdo->prepare('UPDATE product_variants SET is_active = 0 WHERE id = :id AND product_id = :pid')
-            ->execute(['id' => $variantId, 'pid' => $productId]);
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'products.manage');
+        if (!ctype_digit($productId) || !ctype_digit($variantId)) {
+            Response::error('Invalid ID', 422);
+        }
+        $prodStmt = $this->pdo->prepare('SELECT stock_qty FROM products WHERE id = :id AND is_active = 1');
+        $prodStmt->execute(['id' => (int) $productId]);
+        $oldProductStock = $prodStmt->fetchColumn();
+        if ($oldProductStock === false) {
+            Response::error('Product not found', 404);
+        }
+
+        $del = $this->pdo->prepare('UPDATE product_variants SET is_active = 0 WHERE id = :id AND product_id = :pid');
+        $del->execute(['id' => (int) $variantId, 'pid' => (int) $productId]);
+        if ($del->rowCount() === 0) {
+            Response::error('Variant not found', 404);
+        }
+        $this->syncVariantStock((int) $productId, (float) $oldProductStock);
         Response::json(['ok' => true]);
     }
 
@@ -261,11 +348,19 @@ class ProductController
         $serials = $trackSerial ? ($body['serials'] ?? []) : [];
         $variants = $body['variants'] ?? [];
 
-        // Auto barcode generation if empty
-        $barcode = !empty($body['barcode']) ? trim($body['barcode']) : null;
+        // Auto barcode generation if empty; otherwise verify uniqueness
+        $barcode = !empty($body['barcode']) ? trim((string) $body['barcode']) : null;
         if (empty($barcode)) {
-            $prefix = strtoupper(substr($body['business_type'], 0, 3));
-            $barcode = $prefix . mt_rand(10000000, 99999999);
+            $barcode = $this->generateUniqueBarcode((string) $body['business_type']);
+        } else {
+            $bcSql = 'SELECT id FROM products WHERE barcode = :bc AND is_active = 1' . ($id !== null ? ' AND id != :id' : '');
+            $bcStmt = $this->pdo->prepare($bcSql);
+            $bcParams = ['bc' => $barcode];
+            if ($id !== null) $bcParams['id'] = $id;
+            $bcStmt->execute($bcParams);
+            if ($bcStmt->fetchColumn()) {
+                throw new ValidationException('Barcode already exists on another product');
+            }
         }
 
         $retailPrice = (float) ($body['retail_price'] ?? $body['selling_price'] ?? 0);
@@ -275,8 +370,30 @@ class ProductController
         $purchasePrice = (float) ($body['purchase_price'] ?? 0);
         $mrp = (float) ($body['mrp'] ?? 0);
 
-        $stockQty = $trackSerial ? count($serials) : (float) ($body['stock_qty'] ?? 0);
-        $openingStock = isset($body['opening_stock']) ? (float)$body['opening_stock'] : $stockQty;
+        foreach ([
+            'purchase_price' => $purchasePrice,
+            'selling_price' => $sellingPrice,
+            'mrp' => $mrp,
+            'retail_price' => $retailPrice,
+            'wholesale_price' => $wholesalePrice,
+            'customer_price' => $customerPrice,
+        ] as $priceField => $priceVal) {
+            if ($priceVal < 0) {
+                throw new ValidationException("{$priceField} cannot be negative");
+            }
+        }
+
+        $hasActiveVariantsPayload = !empty($variants) && is_array($variants);
+        $stockQty = $trackSerial
+            ? count($serials)
+            : ($hasActiveVariantsPayload
+                ? array_sum(array_map(fn ($v) => (float) ($v['stock_qty'] ?? 0), $variants))
+                : (float) ($body['stock_qty'] ?? 0));
+
+        if ($id === null && $stockQty < 0) {
+            throw new ValidationException('Initial stock_qty cannot be negative');
+        }
+        $openingStock = isset($body['opening_stock']) ? (float) $body['opening_stock'] : $stockQty;
 
         if ($id === null) {
             $hasMfg = $this->hasProductColumn('mfg_date');
@@ -491,7 +608,9 @@ class ProductController
         }
 
         // If variants provided in edit mode
-        if (isset($body['variants']) && is_array($body['variants'])) {
+        $variantsUpdated = false;
+        if (isset($body['variants']) && is_array($body['variants']) && count($body['variants']) > 0) {
+            $variantsUpdated = true;
             $insVariant = $this->pdo->prepare(
                 'INSERT INTO product_variants (product_id, variant_name, sku, price_adjustment, selling_price, barcode, stock_qty)
                  VALUES (:pid, :name, :sku, :price_adj, :sell_price, :barcode, :stock)'
@@ -526,6 +645,16 @@ class ProductController
             }
         }
 
+        if ($trackSerial) {
+            $cntStmt = $this->pdo->prepare("SELECT COUNT(*) FROM product_serials WHERE product_id = :pid AND status = 'in_stock'");
+            $cntStmt->execute(['pid' => $id]);
+            $newStock = (float) $cntStmt->fetchColumn();
+            $this->pdo->prepare('UPDATE products SET stock_qty = :qty WHERE id = :id')->execute(['qty' => $newStock, 'id' => $id]);
+        } elseif ($variantsUpdated) {
+            $this->syncVariantStock($id, $oldStock);
+            return $id;
+        }
+
         if (abs($newStock - $oldStock) > 0.0001) {
             $diff = $newStock - $oldStock;
             $this->pdo->prepare(
@@ -535,6 +664,41 @@ class ProductController
         }
 
         return $id;
+    }
+
+    private function generateUniqueBarcode(string $businessType): string
+    {
+        $prefix = strtoupper(substr($businessType, 0, 3));
+        $chk = $this->pdo->prepare('SELECT 1 FROM products WHERE barcode = :bc LIMIT 1');
+        for ($i = 0; $i < 20; $i++) {
+            $candidate = $prefix . mt_rand(10000000, 99999999);
+            $chk->execute(['bc' => $candidate]);
+            if (!$chk->fetchColumn()) {
+                return $candidate;
+            }
+        }
+        return $prefix . substr((string) round(microtime(true) * 1000), -8);
+    }
+
+    private function syncVariantStock(int $productId, float $oldProductStock): void
+    {
+        $sumStmt = $this->pdo->prepare(
+            'SELECT COALESCE(SUM(stock_qty), 0), COUNT(*) FROM product_variants WHERE product_id = :pid AND is_active = 1'
+        );
+        $sumStmt->execute(['pid' => $productId]);
+        [$sum, $count] = $sumStmt->fetch(PDO::FETCH_NUM);
+        if ((int) $count === 0) {
+            return;
+        }
+        $newStock = (float) $sum;
+        $this->pdo->prepare('UPDATE products SET stock_qty = :qty WHERE id = :id')
+            ->execute(['qty' => $newStock, 'id' => $productId]);
+        if (abs($newStock - $oldProductStock) > 0.0001) {
+            $this->pdo->prepare(
+                'INSERT INTO stock_movements (uuid, product_id, qty_change, movement_type, ref_type, notes)
+                 VALUES (:uuid, :pid, :qty, \'adjustment\', \'manual\', \'Variant stock sync\')'
+            )->execute(['uuid' => UuidHelper::v4(), 'pid' => $productId, 'qty' => $newStock - $oldProductStock]);
+        }
     }
 
     /**
