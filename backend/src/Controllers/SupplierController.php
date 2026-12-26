@@ -319,15 +319,18 @@ class SupplierController
                 'pm' => $pmId,
                 'notes' => $body['notes'] ?? 'Supplier payment recorded',
             ]);
+            $paymentId = (int) $this->pdo->lastInsertId();
 
             $this->pdo->commit();
             return [[
                 'ok' => true,
-                'payment_id' => (int) $this->pdo->lastInsertId(),
+                'payment_id' => $paymentId,
                 'uuid' => $uuid,
             ], 201];
         } catch (\Throwable $e) {
-            $this->pdo->rollBack();
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
             throw $e;
         }
     }
