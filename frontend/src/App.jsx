@@ -38,7 +38,7 @@ export default function App() {
           <BrowserRouter>
             <Routes>
               <Route path="/login" element={<Login />} />
-              <Route path="/invoices/:id/print" element={<ProtectedRoute><InvoicePrint /></ProtectedRoute>} />
+              <Route path="/invoices/:id/print" element={<ProtectedRoute permission="pos.access"><InvoicePrint /></ProtectedRoute>} />
               <Route
                 path="/"
                 element={
@@ -49,28 +49,28 @@ export default function App() {
                   </ProtectedRoute>
                 }
               >
-                <Route index element={<Dashboard />} />
-                <Route path="pos" element={<POS />} />
-                <Route path="products" element={<Products />} />
-                <Route path="invoices" element={<Invoices />} />
-                <Route path="orders" element={<OrderManagement />} />
-                <Route path="manufacturing" element={<ManufacturingDelivery />} />
-                <Route path="van-sales" element={<VanSales />} />
-                <Route path="customers" element={<Customers />} />
-                <Route path="collection" element={<Collection />} />
-                <Route path="collections" element={<Collection />} />
-                <Route path="suppliers" element={<Suppliers />} />
-                <Route path="purchases" element={<Purchases />} />
-                <Route path="inventory" element={<Inventory />} />
-                <Route path="expenses" element={<Expenses />} />
-                <Route path="income" element={<Income />} />
-                <Route path="reports" element={<Reports />} />
-                <Route path="master-data" element={<MasterData />} />
-                <Route path="users" element={<Users />} />
-                <Route path="users/roles" element={<RolesPermissions />} />
-                <Route path="audit-log" element={<AuditLog />} />
+                <Route index element={<ProtectedRoute disallowRole="cashier"><Dashboard /></ProtectedRoute>} />
+                <Route path="pos" element={<ProtectedRoute permission="pos.access"><POS /></ProtectedRoute>} />
+                <Route path="products" element={<ProtectedRoute permission="products.view" disallowRole="cashier"><Products /></ProtectedRoute>} />
+                <Route path="invoices" element={<ProtectedRoute permission="pos.access"><Invoices /></ProtectedRoute>} />
+                <Route path="orders" element={<ProtectedRoute permission={['orders.view', 'van_sales.view']} disallowRole="cashier"><OrderManagement /></ProtectedRoute>} />
+                <Route path="manufacturing" element={<ProtectedRoute role="admin"><ManufacturingDelivery /></ProtectedRoute>} />
+                <Route path="van-sales" element={<ProtectedRoute permission="van_sales.view"><VanSales /></ProtectedRoute>} />
+                <Route path="customers" element={<ProtectedRoute permission="customers.manage"><Customers /></ProtectedRoute>} />
+                <Route path="collection" element={<ProtectedRoute permission="customers.manage"><Collection /></ProtectedRoute>} />
+                <Route path="collections" element={<ProtectedRoute permission="customers.manage"><Collection /></ProtectedRoute>} />
+                <Route path="suppliers" element={<ProtectedRoute permission={['purchases.manage', 'suppliers.manage']}><Suppliers /></ProtectedRoute>} />
+                <Route path="purchases" element={<ProtectedRoute permission={['purchases.manage', 'suppliers.manage']}><Purchases /></ProtectedRoute>} />
+                <Route path="inventory" element={<ProtectedRoute permission="inventory.view"><Inventory /></ProtectedRoute>} />
+                <Route path="expenses" element={<ProtectedRoute permission={['expenses.manage', 'income.manage']}><Expenses /></ProtectedRoute>} />
+                <Route path="income" element={<ProtectedRoute permission={['expenses.manage', 'income.manage']}><Income /></ProtectedRoute>} />
+                <Route path="reports" element={<ProtectedRoute permission="reports.view"><Reports /></ProtectedRoute>} />
+                <Route path="master-data" element={<ProtectedRoute permission="products.view"><MasterData /></ProtectedRoute>} />
+                <Route path="users" element={<ProtectedRoute permission="users.manage"><Users /></ProtectedRoute>} />
+                <Route path="users/roles" element={<ProtectedRoute permission="users.manage"><RolesPermissions /></ProtectedRoute>} />
+                <Route path="audit-log" element={<ProtectedRoute permission="users.manage"><AuditLog /></ProtectedRoute>} />
                 <Route path="gallery" element={<ProductGallery />} />
-                <Route path="settings" element={<MasterSettings />} />
+                <Route path="settings" element={<ProtectedRoute permission="settings.manage"><MasterSettings /></ProtectedRoute>} />
               </Route>
             </Routes>
           </BrowserRouter>

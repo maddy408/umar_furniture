@@ -38,7 +38,8 @@ use App\Middleware\CorsMiddleware;
 CorsMiddleware::handle();
 
 set_exception_handler(function (\Throwable $e) {
-    Response::error($e->getMessage() . ' in ' . basename($e->getFile()) . ':' . $e->getLine(), 500);
+    error_log($e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+    Response::error('Internal server error', 500);
 });
 
 $method = $_SERVER['REQUEST_METHOD'];

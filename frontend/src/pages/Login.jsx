@@ -9,8 +9,8 @@ export default function Login() {
   const { t } = useTranslation();
   const { login, isAuthenticated } = useAuth();
   const navigate = useNavigate();
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('Admin@123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -28,7 +28,9 @@ export default function Login() {
       navigate('/', { replace: true });
     } catch (err) {
       if (!navigator.onLine) {
-        setError('Device is offline. Please enter the username used during your last online login.');
+        setError(err.message === 'Invalid offline credentials'
+          ? t('auth.invalid_credentials')
+          : 'Device is offline. Enter the username and password from your last online login.');
       } else {
         setError(err.response?.data?.error || t('auth.invalid_credentials'));
       }
@@ -110,10 +112,6 @@ export default function Login() {
           >
             {loading ? 'Signing in...' : t('auth.login')}
           </button>
-        </div>
-
-        <div className="mt-6 pt-4 border-t border-[#DCE5EF] dark:border-[#22354B] text-center text-xs text-[#5A6B82] dark:text-[#94A3B8] bg-[#F4F7FB] dark:bg-[#0B131E] p-3 rounded-xl border">
-          Default: <span className="font-mono font-semibold text-[#0B4228] dark:text-[#D4AF37]">admin</span> / <span className="font-mono font-semibold text-[#0B4228] dark:text-[#D4AF37]">Admin@123</span>
         </div>
       </form>
     </div>

@@ -310,7 +310,7 @@ export default function Layout() {
         <NavLink to="/gallery" className={navItemClass}>
           <span>Product Gallery</span>
         </NavLink>
-        {can('reports.view') && (
+        {can('users.manage') && (
           <NavLink to="/audit-log" className={navItemClass}>
             <span>Audit Log</span>
           </NavLink>

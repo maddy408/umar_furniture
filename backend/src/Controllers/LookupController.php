@@ -104,10 +104,15 @@ class LookupController
         Response::json($stmt->fetchAll());
     }
 
+    private function requiredPermission(string $key): string
+    {
+        return in_array($key, ['tax-rates', 'payment-methods'], true) ? 'settings.manage' : 'products.manage';
+    }
+
     public function store(string $key): void
     {
         $claims = AuthMiddleware::authenticate();
-        PermissionMiddleware::require($claims, 'products.manage');
+        PermissionMiddleware::require($claims, $this->requiredPermission($key));
         $res = $this->resource($key);
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
         if (isset($body['business_type']) && $body['business_type'] === '') {
@@ -130,7 +135,7 @@ class LookupController
     public function update(string $key, string $id): void
     {
         $claims = AuthMiddleware::authenticate();
-        PermissionMiddleware::require($claims, 'products.manage');
+        PermissionMiddleware::require($claims, $this->requiredPermission($key));
         $res = $this->resource($key);
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
         if (isset($body['business_type']) && $body['business_type'] === '') {
@@ -154,7 +159,7 @@ class LookupController
     public function destroy(string $key, string $id): void
     {
         $claims = AuthMiddleware::authenticate();
-        PermissionMiddleware::require($claims, 'products.manage');
+        PermissionMiddleware::require($claims, $this->requiredPermission($key));
         $res = $this->resource($key);
         $this->pdo->prepare("DELETE FROM {$res['table']} WHERE id = :id")->execute(['id' => $id]);
         Response::json(['ok' => true]);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Middleware;
 
+use App\Controllers\PermissionController;
 use App\Helpers\JwtHelper;
 use App\Helpers\Response;
 
@@ -19,10 +20,32 @@ class AuthMiddleware
         }
 
         try {
-            return JwtHelper::verify($matches[1]);
+            $claims = JwtHelper::verify($matches[1]);
         } catch (\Throwable $e) {
             Response::error('Invalid or expired token', 401);
         }
+
+        $uid = (int) ($claims['uid'] ?? 0);
+        if ($uid <= 0) {
+            Response::error('Invalid token subject', 401);
+        }
+
+        $pdo = \get_pdo();
+        $stmt = $pdo->prepare('SELECT id, username, full_name, role, is_active FROM users WHERE id = :id');
+        $stmt->execute(['id' => $uid]);
+        $user = $stmt->fetch();
+
+        if (!$user || (int) $user['is_active'] !== 1) {
+            Response::error('Account is inactive or not found', 401);
+        }
+
+        $claims['uid'] = (int) $user['id'];
+        $claims['username'] = $user['username'];
+        $claims['full_name'] = $user['full_name'];
+        $claims['role'] = $user['role'];
+        $claims['permissions'] = PermissionController::resolveForUser($pdo, (int) $user['id'], $user['role']);
+
+        return $claims;
     }
 
     private static function getAuthorizationHeader(): string

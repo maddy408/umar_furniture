@@ -34,7 +34,7 @@ class AuthController
             Response::error('Invalid username or password', 401);
         }
 
-        $permissions = $this->resolvePermissions((int) $user['id'], $user['role']);
+        $permissions = PermissionController::resolveForUser($this->pdo, (int) $user['id'], $user['role']);
 
         $token = JwtHelper::issue([
             'uid' => $user['id'],
@@ -68,31 +68,5 @@ class AuthController
             'role' => $claims['role'],
             'permissions' => $claims['permissions'] ?? [],
         ]);
-    }
-
-    /**
-     * Role default permissions, adjusted by any per-user overrides
-     * (an override can grant something the role lacks, or revoke
-     * something the role would otherwise include).
-     *
-     * @return array<int, string>
-     */
-    private function resolvePermissions(int $userId, string $role): array
-    {
-        $roleStmt = $this->pdo->prepare('SELECT permission_code FROM role_permissions WHERE role = :role');
-        $roleStmt->execute(['role' => $role]);
-        $codes = array_flip($roleStmt->fetchAll(PDO::FETCH_COLUMN));
-
-        $overrideStmt = $this->pdo->prepare('SELECT permission_code, allowed FROM user_permission_overrides WHERE user_id = :uid');
-        $overrideStmt->execute(['uid' => $userId]);
-        foreach ($overrideStmt->fetchAll() as $row) {
-            if ((int) $row['allowed'] === 1) {
-                $codes[$row['permission_code']] = true;
-            } else {
-                unset($codes[$row['permission_code']]);
-            }
-        }
-
-        return array_values(array_keys($codes));
     }
 }
