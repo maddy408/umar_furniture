@@ -11,11 +11,17 @@ const REPORT_TABS = [
   'expenses', 'income', 'tax', 'tax_register', 'credit_outstanding', 'customers', 'suppliers', 'payments',
 ];
 
+function localDateStr(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 function firstOfMonth() {
-  return new Date().toISOString().slice(0, 8) + '01';
+  return localDateStr().slice(0, 8) + '01';
 }
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return localDateStr();
 }
 
 const API_PATH = {
@@ -435,9 +441,9 @@ function SalesReportsSection({ currency }) {
           ['quantity', c('quantity')],
           ['gross_sales', c('gross_sales'), fmt],
           ['discount', c('discount'), fmt],
-          ['gst', c('gst')],
+          ['gst', c('gst'), fmt],
           ['net_sales', c('net_sales'), fmt],
-          ['paid_amount', c('paid')],
+          ['paid_amount', c('paid'), fmt],
           ['credit_amount', c('credit'), fmt],
         ];
       case 'customer':
@@ -449,9 +455,9 @@ function SalesReportsSection({ currency }) {
           ['quantity', c('quantity')],
           ['gross_sales', c('gross_sales'), fmt],
           ['discount', c('discount'), fmt],
-          ['gst', c('gst')],
+          ['gst', c('gst'), fmt],
           ['net_sales', c('net_sales'), fmt],
-          ['paid_amount', c('paid')],
+          ['paid_amount', c('paid'), fmt],
           ['credit_amount', c('credit'), fmt],
         ];
       case 'supplier':

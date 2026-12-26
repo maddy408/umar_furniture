@@ -36,6 +36,18 @@ class ReportController
              FROM invoices WHERE status = 'completed' AND created_at BETWEEN :from AND :to"
         );
         $totals->execute(['from' => $from, 'to' => $to]);
+        $totalsRow = $totals->fetch();
+
+        $returnsTotalStmt = $this->pdo->prepare(
+            "SELECT COALESCE(SUM(sr.total_amount),0)
+             FROM sales_returns sr
+             JOIN invoices i ON i.id = sr.invoice_id
+             WHERE i.status = 'completed' AND sr.created_at BETWEEN :from AND :to"
+        );
+        $returnsTotalStmt->execute(['from' => $from, 'to' => $to]);
+        $returnsTotal = (float) $returnsTotalStmt->fetchColumn();
+        $totalsRow['returns_total'] = number_format($returnsTotal, 2, '.', '');
+        $totalsRow['grand_total'] = number_format(max(0.0, (float) $totalsRow['grand_total'] - $returnsTotal), 2, '.', '');
 
         $byDay = $this->pdo->prepare(
             "SELECT DATE(created_at) AS day, COUNT(*) AS invoice_count, COALESCE(SUM(grand_total),0) AS total
@@ -43,10 +55,28 @@ class ReportController
              GROUP BY DATE(created_at) ORDER BY day"
         );
         $byDay->execute(['from' => $from, 'to' => $to]);
+        $byDayRows = $byDay->fetchAll();
+
+        $retByDay = $this->pdo->prepare(
+            "SELECT DATE(sr.created_at) AS day, COALESCE(SUM(sr.total_amount),0) AS ret_total
+             FROM sales_returns sr
+             JOIN invoices i ON i.id = sr.invoice_id
+             WHERE i.status = 'completed' AND sr.created_at BETWEEN :from AND :to
+             GROUP BY DATE(sr.created_at)"
+        );
+        $retByDay->execute(['from' => $from, 'to' => $to]);
+        $retMap = [];
+        foreach ($retByDay->fetchAll() as $r) {
+            $retMap[$r['day']] = (float) $r['ret_total'];
+        }
+        foreach ($byDayRows as &$d) {
+            $net = max(0.0, (float) $d['total'] - ($retMap[$d['day']] ?? 0.0));
+            $d['total'] = number_format($net, 2, '.', '');
+        }
 
         Response::json([
-            'totals' => $totals->fetch(),
-            'by_day' => $byDay->fetchAll(),
+            'totals' => $totalsRow,
+            'by_day' => $byDayRows,
         ]);
     }
 
@@ -294,14 +324,17 @@ class ReportController
         [$from, $to] = $this->dateRange();
 
         $totals = $this->pdo->prepare(
-            "SELECT COUNT(*) AS purchase_count, COALESCE(SUM(grand_total),0) AS grand_total,
-                    COALESCE(SUM(paid_amount),0) AS paid_amount, COALESCE(SUM(balance_amount),0) AS balance_amount
-             FROM purchases WHERE status = 'completed' AND created_at BETWEEN :from AND :to"
+            "SELECT COUNT(*) AS purchase_count,
+                    COALESCE(SUM(p.grand_total - COALESCE((SELECT SUM(pr.total_amount) FROM purchase_returns pr WHERE pr.purchase_id = p.id), 0)), 0) AS grand_total,
+                    COALESCE(SUM(p.paid_amount),0) AS paid_amount, COALESCE(SUM(p.balance_amount),0) AS balance_amount
+             FROM purchases p WHERE p.status = 'completed' AND p.created_at BETWEEN :from AND :to"
         );
         $totals->execute(['from' => $from, 'to' => $to]);
 
         $list = $this->pdo->prepare(
-            "SELECT p.purchase_no, s.name AS supplier_name, p.grand_total, p.paid_amount, p.balance_amount, p.created_at
+            "SELECT p.purchase_no, s.name AS supplier_name,
+                    (p.grand_total - COALESCE((SELECT SUM(pr.total_amount) FROM purchase_returns pr WHERE pr.purchase_id = p.id), 0)) AS grand_total,
+                    p.paid_amount, p.balance_amount, p.created_at
              FROM purchases p JOIN suppliers s ON s.id = p.supplier_id
              WHERE p.status = 'completed' AND p.created_at BETWEEN :from AND :to
              ORDER BY p.created_at DESC"
@@ -317,7 +350,8 @@ class ReportController
         PermissionMiddleware::require($claims, 'reports.view');
         [$from, $to] = $this->dateRange();
 
-        // Gross profit = sale line totals minus the product's purchase cost at the time of sale.
+        // Gross profit = sale line totals minus the product's purchase cost at the time of sale,
+        // net of any sales returns in the same period.
         $sales = $this->pdo->prepare(
             "SELECT COALESCE(SUM(ii.line_total),0) AS revenue,
                     COALESCE(SUM(ii.qty * p.purchase_price),0) AS cost_of_goods
@@ -327,6 +361,18 @@ class ReportController
         );
         $sales->execute(['from' => $from, 'to' => $to]);
         $salesRow = $sales->fetch();
+
+        $returns = $this->pdo->prepare(
+            "SELECT COALESCE(SUM(sri.amount),0) AS returned_revenue,
+                    COALESCE(SUM(sri.qty * COALESCE(p.purchase_price, 0)),0) AS returned_cogs
+             FROM sales_return_items sri
+             JOIN sales_returns sr ON sr.id = sri.sales_return_id AND sr.created_at BETWEEN :from AND :to
+             JOIN invoice_items ii ON ii.id = sri.invoice_item_id
+             JOIN invoices i ON i.id = ii.invoice_id AND i.status = 'completed'
+             LEFT JOIN products p ON p.id = ii.product_id"
+        );
+        $returns->execute(['from' => $from, 'to' => $to]);
+        $retRow = $returns->fetch();
 
         $expenses = $this->pdo->prepare(
             "SELECT COALESCE(SUM(amount),0) FROM expenses WHERE expense_date BETWEEN :from AND :to"
@@ -340,8 +386,8 @@ class ReportController
         $otherIncome->execute(['from' => substr($from, 0, 10), 'to' => substr($to, 0, 10)]);
         $totalOtherIncome = (float) $otherIncome->fetchColumn();
 
-        $revenue = (float) $salesRow['revenue'];
-        $cogs = (float) $salesRow['cost_of_goods'];
+        $revenue = max(0.0, (float) $salesRow['revenue'] - (float) ($retRow['returned_revenue'] ?? 0));
+        $cogs = max(0.0, (float) $salesRow['cost_of_goods'] - (float) ($retRow['returned_cogs'] ?? 0));
         $grossProfit = $revenue - $cogs;
         $netProfit = $grossProfit + $totalOtherIncome - $totalExpenses;
 

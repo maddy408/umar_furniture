@@ -149,7 +149,7 @@ export default function Dashboard() {
   const revenueGrowth = useMemo(() => {
     if (invoices.length === 0) return { percent: 0, isPositive: true };
     const now = new Date();
-    const periodDays = dateFilter === 'today' ? 1 : dateFilter === '7_days' ? 7 : 30;
+    const periodDays = (dateFilter === 'today' || dateFilter === 'yesterday') ? 1 : dateFilter === '7_days' ? 7 : 30;
     const currentPeriodStart = new Date(now.getTime() - periodDays * 24 * 60 * 60 * 1000);
     const priorPeriodStart = new Date(now.getTime() - 2 * periodDays * 24 * 60 * 60 * 1000);
 
@@ -222,7 +222,10 @@ export default function Dashboard() {
     for (let i = 6; i >= 0; i--) {
       const d = new Date(now);
       d.setDate(d.getDate() - i);
-      const dateKey = d.toISOString().split('T')[0];
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const dayNum = String(d.getDate()).padStart(2, '0');
+      const dateKey = `${y}-${m}-${dayNum}`;
       const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       days.push({ dateKey, label, total: 0, orderCount: 0 });
     }
@@ -247,28 +250,6 @@ export default function Dashboard() {
         if (match) {
           match.total += Number(inv.paid_amount ?? inv.grand_total ?? 0);
           match.orderCount += 1;
-        }
-      }
-    });
-
-    customerPayments.forEach((cp) => {
-      if (cp.created_at) {
-        let key = '';
-        try {
-          const cpDate = new Date(cp.created_at);
-          if (!isNaN(cpDate.getTime())) {
-            const year = cpDate.getFullYear();
-            const month = String(cpDate.getMonth() + 1).padStart(2, '0');
-            const day = String(cpDate.getDate()).padStart(2, '0');
-            key = `${year}-${month}-${day}`;
-          }
-        } catch {}
-        if (!key) {
-          key = cp.created_at.split('T')[0] || cp.created_at.split(' ')[0];
-        }
-        const match = days.find((d) => d.dateKey === key);
-        if (match) {
-          match.total += Number(cp.amount || 0);
         }
       }
     });
