@@ -75,7 +75,8 @@ export default function Inventory() {
         setProducts(list);
         // Low stock is derived from the same product list so it never needs
         // its own cache or goes blank independently of the products cache.
-        setLowStock(list.filter((p) => Number(p.stock_qty) <= Number(p.low_stock_threshold ?? p.effective_threshold ?? 5)));
+        const defaultThreshold = Number(settings?.low_stock_threshold ?? 5);
+        setLowStock(list.filter((p) => Number(p.stock_qty) <= Number(p.low_stock_threshold ?? p.effective_threshold ?? defaultThreshold)));
       };
       if (!offline && data.length === 0 && settings?.business_type) {
         fetchWithCache('/products', 'products').then(({ data: all }) => finish(all.length > 0 ? all : data)).catch(() => finish(data));
@@ -87,7 +88,7 @@ export default function Inventory() {
 
   useEffect(() => {
     load();
-  }, [settings?.business_type]);
+  }, [settings?.business_type, settings?.low_stock_threshold]);
 
   const openAdjustModal = (product) => {
     setSelectedProduct(product);

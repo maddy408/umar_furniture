@@ -7,6 +7,7 @@ namespace App\Controllers;
 use App\Helpers\PermissionDeniedException;
 use App\Helpers\Response;
 use App\Helpers\UuidHelper;
+use App\Helpers\ValidationException;
 use App\Middleware\AuthMiddleware;
 use App\Middleware\PermissionMiddleware;
 use App\Services\AuditLogger;
@@ -81,6 +82,8 @@ class StockController
             Response::json($result, $status);
         } catch (PermissionDeniedException $e) {
             Response::error($e->getMessage(), 403);
+        } catch (ValidationException $e) {
+            Response::error($e->getMessage(), 422);
         } catch (\Throwable $e) {
             Response::error('Failed to adjust stock: ' . $e->getMessage(), 500);
         }
@@ -93,7 +96,13 @@ class StockController
         $productId = (int) ($body['product_id'] ?? 0);
         $qtyChange = (float) ($body['qty_change'] ?? 0);
         if (!$productId || $qtyChange === 0.0) {
-            throw new \InvalidArgumentException('product_id and a non-zero qty_change are required');
+            throw new ValidationException('product_id and a non-zero qty_change are required');
+        }
+
+        $prodChk = $this->pdo->prepare('SELECT id FROM products WHERE id = :id AND is_active = 1');
+        $prodChk->execute(['id' => $productId]);
+        if (!$prodChk->fetchColumn()) {
+            throw new ValidationException('Product not found');
         }
 
         $uuid = $body['uuid'] ?? UuidHelper::v4();
@@ -188,6 +197,9 @@ class StockController
         $mov = $stmt->fetch();
         if (!$mov) {
             Response::error('Movement record not found', 404);
+        }
+        if ($mov['movement_type'] !== 'adjustment' || $mov['ref_type'] !== 'manual') {
+            Response::error('Only manual stock adjustment movements can be deleted', 422);
         }
 
         $this->pdo->beginTransaction();

@@ -20,7 +20,10 @@ class PurchaseReturnController
 
     public function index(): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        if (!PermissionMiddleware::has($claims, 'purchases.return') && !PermissionMiddleware::has($claims, 'purchases.manage')) {
+            Response::error('Forbidden — missing permission: purchases.return', 403);
+        }
         $stmt = $this->pdo->query(
             "SELECT pr.*, p.purchase_no FROM purchase_returns pr
              JOIN purchases p ON p.id = pr.purchase_id ORDER BY pr.created_at DESC LIMIT 200"
@@ -47,32 +50,46 @@ class PurchaseReturnController
 
         $this->pdo->beginTransaction();
         try {
+            $poStmt = $this->pdo->prepare('SELECT id, supplier_id, balance_amount FROM purchases WHERE id = :id FOR UPDATE');
+            $poStmt->execute(['id' => (int) $body['purchase_id']]);
+            $purchaseRow = $poStmt->fetch();
+            if (!$purchaseRow) {
+                throw new ValidationException('Purchase not found');
+            }
+
             $this->pdo->prepare(
                 'INSERT INTO purchase_returns (uuid, purchase_id, user_id, total_amount, reason) VALUES (:uuid, :purchase_id, :user_id, 0, :reason)'
             )->execute([
                 'uuid' => $uuid,
-                'purchase_id' => $body['purchase_id'],
+                'purchase_id' => (int) $body['purchase_id'],
                 'user_id' => $claims['uid'],
                 'reason' => $body['reason'] ?? null,
             ]);
             $returnId = (int) $this->pdo->lastInsertId();
 
-            $itemStmt = $this->pdo->prepare('SELECT * FROM purchase_items WHERE id = :id');
+            $itemStmt = $this->pdo->prepare('SELECT * FROM purchase_items WHERE id = :id AND purchase_id = :pid');
+            $returnedQtyStmt = $this->pdo->prepare('SELECT COALESCE(SUM(qty), 0) FROM purchase_return_items WHERE purchase_item_id = :iid');
             $insertReturnItem = $this->pdo->prepare(
                 'INSERT INTO purchase_return_items (purchase_return_id, purchase_item_id, qty, amount) VALUES (:rid, :iid, :qty, :amount)'
             );
 
             $totalAmount = 0.0;
+            $batchQtyByItem = [];
             foreach ($body['items'] as $item) {
-                $itemStmt->execute(['id' => $item['purchase_item_id']]);
+                $iid = (int) ($item['purchase_item_id'] ?? 0);
+                $itemStmt->execute(['id' => $iid, 'pid' => (int) $body['purchase_id']]);
                 $purchaseItem = $itemStmt->fetch();
                 if (!$purchaseItem) {
-                    throw new ValidationException('Purchase item not found');
+                    throw new ValidationException('Purchase item not found for this purchase');
                 }
-                $qty = (float) $item['qty'];
-                if ($qty <= 0 || $qty > (float) $purchaseItem['qty']) {
-                    throw new ValidationException('Invalid return quantity');
+                $qty = (float) ($item['qty'] ?? 0);
+                $returnedQtyStmt->execute(['iid' => $iid]);
+                $alreadyReturned = (float) $returnedQtyStmt->fetchColumn() + ($batchQtyByItem[$iid] ?? 0.0);
+                if ($qty <= 0 || ($alreadyReturned + $qty) > (float) $purchaseItem['qty'] + 0.0001) {
+                    throw new ValidationException('Return quantity exceeds remaining returnable quantity');
                 }
+                $batchQtyByItem[$iid] = ($batchQtyByItem[$iid] ?? 0.0) + $qty;
+
                 $unitValue = (float) $purchaseItem['line_total'] / (float) $purchaseItem['qty'];
                 $amount = round($unitValue * $qty, 2);
                 $totalAmount += $amount;
@@ -98,9 +115,10 @@ class PurchaseReturnController
             $this->pdo->prepare('UPDATE purchase_returns SET total_amount = :amt WHERE id = :id')
                 ->execute(['amt' => $totalAmount, 'id' => $returnId]);
 
-            $purchase = $this->pdo->prepare('SELECT supplier_id FROM purchases WHERE id = :id');
-            $purchase->execute(['id' => $body['purchase_id']]);
-            $supplierId = $purchase->fetchColumn();
+            $this->pdo->prepare('UPDATE purchases SET balance_amount = GREATEST(0, balance_amount - :amt) WHERE id = :id')
+                ->execute(['amt' => $totalAmount, 'id' => (int) $body['purchase_id']]);
+
+            $supplierId = $purchaseRow['supplier_id'];
             if ($supplierId) {
                 $this->pdo->prepare('UPDATE suppliers SET balance = balance - :amt WHERE id = :id')
                     ->execute(['amt' => $totalAmount, 'id' => $supplierId]);

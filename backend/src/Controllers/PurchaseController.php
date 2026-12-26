@@ -38,17 +38,40 @@ class PurchaseController
         Response::json($stmt->fetchAll());
     }
 
+    public function store(): void
+    {
+        $claims = AuthMiddleware::authenticate();
+        $body = json_decode(file_get_contents('php://input'), true) ?? [];
+        try {
+            [$result, $status] = $this->createFromSync($body, $claims);
+            Response::json($result, $status);
+        } catch (PermissionDeniedException $e) {
+            Response::error($e->getMessage(), 403);
+        } catch (ValidationException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            Response::error('Failed to create purchase: ' . $e->getMessage(), 500);
+        }
+    }
+
     public function destroy(string $id): void
     {
         $claims = AuthMiddleware::authenticate();
         PermissionMiddleware::require($claims, 'purchases.manage');
 
+        $purchase = $this->fetchPurchase((int) $id);
+        if (!$purchase) {
+            Response::error('Purchase not found', 404);
+        }
+
+        $retChk = $this->pdo->prepare('SELECT COUNT(*) FROM purchase_returns WHERE purchase_id = :id');
+        $retChk->execute(['id' => (int) $id]);
+        if ((int) $retChk->fetchColumn() > 0) {
+            Response::error('Cannot delete purchase because purchase returns exist for this purchase', 422);
+        }
+
         $this->pdo->beginTransaction();
         try {
-            $purchase = $this->fetchPurchase((int) $id);
-            if (!$purchase) {
-                Response::error('Purchase not found', 404);
-            }
 
             // Reverse stock
             foreach ($purchase['items'] as $item) {
@@ -86,7 +109,8 @@ class PurchaseController
 
     public function show(string $id): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        PermissionMiddleware::require($claims, 'purchases.manage');
         $purchase = $this->fetchPurchase((int) $id);
         if (!$purchase) {
             Response::error('Purchase not found', 404);
@@ -104,6 +128,12 @@ class PurchaseController
         $existing = $this->fetchPurchase($purchaseId);
         if (!$existing) {
             Response::error('Purchase not found', 404);
+        }
+
+        $retChk = $this->pdo->prepare('SELECT COUNT(*) FROM purchase_returns WHERE purchase_id = :id');
+        $retChk->execute(['id' => $purchaseId]);
+        if ((int) $retChk->fetchColumn() > 0) {
+            Response::error('Cannot edit purchase because purchase returns exist for this purchase', 422);
         }
 
         $items = $body['items'] ?? [];
@@ -147,10 +177,27 @@ class PurchaseController
 
             foreach ($items as $item) {
                 $qty = (float) ($item['qty'] ?? 0);
-                if ($qty <= 0) continue;
+                if ($qty <= 0) {
+                    $this->pdo->rollBack();
+                    Response::error('Item quantity must be greater than zero', 422);
+                }
                 $unitPrice = (float) ($item['unit_price'] ?? 0);
                 $discount = (float) ($item['discount_amount'] ?? 0);
                 $tax = (float) ($item['tax_amount'] ?? 0);
+                if ($unitPrice < 0 || $discount < 0 || $tax < 0) {
+                    $this->pdo->rollBack();
+                    Response::error('Item price, discount, and tax cannot be negative', 422);
+                }
+                if (empty($item['product_id'])) {
+                    $this->pdo->rollBack();
+                    Response::error('Each purchase item requires a product_id', 422);
+                }
+                $prodChk = $this->pdo->prepare('SELECT id FROM products WHERE id = :id AND is_active = 1');
+                $prodChk->execute(['id' => (int) $item['product_id']]);
+                if (!$prodChk->fetchColumn()) {
+                    $this->pdo->rollBack();
+                    Response::error('Product not found', 422);
+                }
                 $lineTotal = round($qty * $unitPrice - $discount + $tax, 2);
                 $subtotal += $qty * $unitPrice;
                 $discountTotal += $discount;
@@ -351,6 +398,12 @@ class PurchaseController
             throw new ValidationException('supplier_id and at least one item are required');
         }
 
+        $supChk = $this->pdo->prepare('SELECT id FROM suppliers WHERE id = :id');
+        $supChk->execute(['id' => (int) $body['supplier_id']]);
+        if (!$supChk->fetchColumn()) {
+            throw new ValidationException('Supplier not found');
+        }
+
         $purchaseNo = 'PO-' . date('ymd') . '-' . substr(str_replace('-', '', $uuid), 0, 6);
         $subtotal = 0.0;
         $discountTotal = 0.0;
@@ -358,10 +411,24 @@ class PurchaseController
         $rows = [];
 
         foreach ($items as $item) {
+            if (empty($item['product_id'])) {
+                throw new ValidationException('Each purchase item requires a product_id');
+            }
+            $prodChk = $this->pdo->prepare('SELECT id FROM products WHERE id = :id AND is_active = 1');
+            $prodChk->execute(['id' => (int) $item['product_id']]);
+            if (!$prodChk->fetchColumn()) {
+                throw new ValidationException('Product not found');
+            }
             $qty = (float) ($item['qty'] ?? 0);
+            if ($qty <= 0) {
+                throw new ValidationException('Item quantity must be greater than zero');
+            }
             $unitPrice = (float) ($item['unit_price'] ?? 0);
             $discount = (float) ($item['discount_amount'] ?? 0);
             $tax = (float) ($item['tax_amount'] ?? 0);
+            if ($unitPrice < 0 || $discount < 0 || $tax < 0) {
+                throw new ValidationException('Item price, discount, and tax cannot be negative');
+            }
             $lineTotal = round($qty * $unitPrice - $discount + $tax, 2);
             $subtotal += $qty * $unitPrice;
             $discountTotal += $discount;
@@ -374,7 +441,10 @@ class PurchaseController
         $taxTotal = round($taxTotal, 2);
         $grandTotal = round($subtotal - $discountTotal + $taxTotal, 2);
         $paidAmount = round((float) ($body['paid_amount'] ?? 0), 2);
-        $balanceAmount = round($grandTotal - $paidAmount, 2);
+        if ($paidAmount < 0) {
+            throw new ValidationException('paid_amount cannot be negative');
+        }
+        $balanceAmount = round(max(0, $grandTotal - $paidAmount), 2);
 
         $this->pdo->prepare(
             'INSERT INTO purchases (uuid, purchase_no, supplier_id, user_id, subtotal, discount_amount, tax_amount,

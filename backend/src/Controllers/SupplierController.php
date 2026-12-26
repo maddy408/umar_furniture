@@ -7,6 +7,7 @@ namespace App\Controllers;
 use App\Helpers\PermissionDeniedException;
 use App\Helpers\Response;
 use App\Helpers\UuidHelper;
+use App\Helpers\ValidationException;
 use App\Middleware\AuthMiddleware;
 use App\Middleware\PermissionMiddleware;
 use PDO;
@@ -19,7 +20,10 @@ class SupplierController
 
     public function index(): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        if (!PermissionMiddleware::has($claims, 'suppliers.manage') && !PermissionMiddleware::has($claims, 'purchases.manage')) {
+            Response::error('Forbidden — missing permission: suppliers.manage', 403);
+        }
         $where = 'WHERE 1=1';
         $params = [];
         if (!empty($_GET['search'])) {
@@ -36,7 +40,10 @@ class SupplierController
 
     public function show(string $id): void
     {
-        AuthMiddleware::authenticate();
+        $claims = AuthMiddleware::authenticate();
+        if (!PermissionMiddleware::has($claims, 'suppliers.manage') && !PermissionMiddleware::has($claims, 'purchases.manage')) {
+            Response::error('Forbidden — missing permission: suppliers.manage', 403);
+        }
         $stmt = $this->pdo->prepare('SELECT * FROM suppliers WHERE id = :id');
         $stmt->execute(['id' => $id]);
         $supplier = $stmt->fetch();
@@ -137,23 +144,38 @@ class SupplierController
     {
         $claims = AuthMiddleware::authenticate();
         PermissionMiddleware::require($claims, 'suppliers.manage');
+        if (!ctype_digit($id) || (int) $id <= 0) {
+            Response::error('Invalid supplier ID', 422);
+        }
+        $supId = (int) $id;
+        $existingStmt = $this->pdo->prepare('SELECT * FROM suppliers WHERE id = :id');
+        $existingStmt->execute(['id' => $supId]);
+        $existing = $existingStmt->fetch();
+        if (!$existing) {
+            Response::error('Supplier not found', 404);
+        }
+
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
+        $name = array_key_exists('name', $body) ? trim((string) $body['name']) : $existing['name'];
+        if ($name === '') {
+            Response::error('Supplier name cannot be empty', 422);
+        }
 
         $cols = $this->pdo->query('DESCRIBE suppliers')->fetchAll(PDO::FETCH_COLUMN) ?: [];
         $sets = [
-            'name = COALESCE(:name, name)',
+            'name = :name',
             'phone = :phone',
             'email = :email',
             'address = :address',
             'gstin = :gstin',
         ];
         $params = [
-            'name' => isset($body['name']) ? $body['name'] : null,
-            'phone' => $body['phone'] ?? null,
-            'email' => $body['email'] ?? null,
-            'address' => $body['address'] ?? null,
-            'gstin' => $body['gstin'] ?? null,
-            'id' => $id,
+            'name' => $name,
+            'phone' => array_key_exists('phone', $body) ? $body['phone'] : $existing['phone'],
+            'email' => array_key_exists('email', $body) ? $body['email'] : $existing['email'],
+            'address' => array_key_exists('address', $body) ? $body['address'] : $existing['address'],
+            'gstin' => array_key_exists('gstin', $body) ? $body['gstin'] : $existing['gstin'],
+            'id' => $supId,
         ];
 
         if (in_array('opening_balance', $cols, true) && isset($body['opening_balance'])) {
@@ -204,6 +226,8 @@ class SupplierController
             Response::json($result, $status);
         } catch (PermissionDeniedException $e) {
             Response::error($e->getMessage(), 403);
+        } catch (ValidationException $e) {
+            Response::error($e->getMessage(), 422);
         } catch (\Throwable $e) {
             Response::error($e->getMessage(), 500);
         }
@@ -215,7 +239,7 @@ class SupplierController
         PermissionMiddleware::requireOrThrow($claims, 'suppliers.manage');
         $amount = (float) ($body['amount'] ?? 0);
         if ($amount <= 0) {
-            throw new \RuntimeException('Amount must be positive');
+            throw new ValidationException('Amount must be positive');
         }
 
         $uuid = $body['uuid'] ?? UuidHelper::v4();
@@ -231,8 +255,11 @@ class SupplierController
             $stmt->execute(['id' => $id]);
             $supplier = $stmt->fetch();
             if (!$supplier) {
-                $this->pdo->rollBack();
-                throw new \RuntimeException('Supplier not found');
+                throw new ValidationException('Supplier not found');
+            }
+            $currentSupplierBalance = (float) $supplier['balance'];
+            if ($currentSupplierBalance <= 0 || $amount > $currentSupplierBalance + 0.0001) {
+                throw new ValidationException('Payment amount cannot exceed supplier outstanding balance');
             }
 
             $purchaseId = !empty($body['purchase_id']) ? (int) $body['purchase_id'] : null;
