@@ -7,14 +7,19 @@ import { useSettings } from '../hooks/useSettings';
 import { formatCurrency } from '../utils/currency';
 import { enqueueOutboxItem, newUuid } from '../db/db';
 import { refreshPendingCount } from '../db/syncService';
-import { fetchWithCache } from '../utils/offlineData';
+import { fetchWithCache, withPendingRows } from '../utils/offlineData';
+
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 const BLANK_FORM = {
   id: null,
   category_id: '',
   amount: '',
   notes: '',
-  date: new Date().toISOString().slice(0, 10),
+  date: localToday(),
 };
 
 export default function Income() {
@@ -37,7 +42,10 @@ export default function Income() {
   const [isEditing, setIsEditing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const load = () => fetchWithCache('/income', 'income').then(({ data }) => setRows(data)).catch(() => {});
+  const load = () =>
+    fetchWithCache('/income', 'income')
+      .then(async ({ data }) => setRows(await withPendingRows('income', data)))
+      .catch(() => {});
   useEffect(() => {
     load();
     fetchWithCache('/lookup/income-categories', 'income_categories').then(({ data }) => {
@@ -50,6 +58,11 @@ export default function Income() {
 
   const submit = async (e) => {
     e.preventDefault();
+    const amt = Number(form.amount);
+    if (!amt || amt <= 0) {
+      alert('Amount must be greater than zero');
+      return;
+    }
     setSubmitting(true);
     try {
       if (isEditing && form.id) {
@@ -57,12 +70,16 @@ export default function Income() {
         try {
           await api.put(`/income/${form.id}`, {
             category_id: Number(form.category_id),
-            amount: Number(form.amount),
+            amount: amt,
             notes: form.notes,
             date: form.date,
           });
-        } catch {
-          // If remote fails or offline, update locally in list
+        } catch (err) {
+          if (err.response) {
+            alert(err.response.data?.error || 'Failed to update income');
+            return;
+          }
+          // If offline, update locally in list
         }
         setRows((prev) =>
           prev.map((r) =>
@@ -71,7 +88,7 @@ export default function Income() {
                   ...r,
                   category_id: Number(form.category_id),
                   category_name: categories.find((c) => c.id === Number(form.category_id))?.name || r.category_name,
-                  amount: Number(form.amount),
+                  amount: amt,
                   notes: form.notes,
                   income_date: form.date,
                   date: form.date,
@@ -81,14 +98,18 @@ export default function Income() {
         );
       } else {
         // Adding new income
-        const payload = { uuid: newUuid(), ...form, amount: Number(form.amount) };
+        const payload = { uuid: newUuid(), ...form, amount: amt };
         try {
           await api.post('/income', payload);
-        } catch {
+        } catch (err) {
+          if (err.response) {
+            alert(err.response.data?.error || 'Failed to save income');
+            return;
+          }
           await enqueueOutboxItem({ client_id: payload.uuid, type: 'income', payload });
           refreshPendingCount();
           setRows((r) => [
-            { ...payload, id: payload.uuid, category_name: categories.find((c) => c.id === Number(form.category_id))?.name },
+            { ...payload, id: payload.uuid, _pendingSync: true, category_name: categories.find((c) => c.id === Number(form.category_id))?.name },
             ...r,
           ]);
         }

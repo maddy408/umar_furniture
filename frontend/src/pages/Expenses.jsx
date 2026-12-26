@@ -8,14 +8,19 @@ import { formatCurrency } from '../utils/currency';
 import { enqueueOutboxItem, newUuid } from '../db/db';
 import { refreshPendingCount } from '../db/syncService';
 import { getBankAccounts, fetchBankAccounts, adjustBankAccountBalance } from '../utils/bankAccounts';
-import { fetchWithCache } from '../utils/offlineData';
+import { fetchWithCache, withPendingRows } from '../utils/offlineData';
+
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 const BLANK_FORM = {
   id: null,
   category_id: '',
   amount: '',
   notes: '',
-  date: new Date().toISOString().slice(0, 10),
+  date: localToday(),
 };
 
 export default function Expenses() {
@@ -44,7 +49,10 @@ export default function Expenses() {
   const [accounts, setAccounts] = useState(() => getBankAccounts());
   const [paidFrom, setPaidFrom] = useState(() => String(getBankAccounts()[0]?.id || 1));
 
-  const load = () => fetchWithCache('/expenses', 'expenses').then(({ data }) => setRows(data)).catch(() => {});
+  const load = () =>
+    fetchWithCache('/expenses', 'expenses')
+      .then(async ({ data }) => setRows(await withPendingRows('expense', data)))
+      .catch(() => {});
   useEffect(() => {
     load();
     fetchBankAccounts().then((list) => {
@@ -63,6 +71,11 @@ export default function Expenses() {
 
   const submit = async (e) => {
     e.preventDefault();
+    const amt = Number(form.amount);
+    if (!amt || amt <= 0) {
+      alert('Amount must be greater than zero');
+      return;
+    }
     setSubmitting(true);
     try {
       if (isEditing && form.id) {
@@ -70,14 +83,18 @@ export default function Expenses() {
         try {
           await api.put(`/expenses/${form.id}`, {
             category_id: Number(form.category_id),
-            amount: Number(form.amount),
+            amount: amt,
             bank_account_id: paidFrom ? Number(paidFrom) : null,
             notes: form.notes,
             date: form.date,
           });
           fetchBankAccounts().then(setAccounts).catch(() => {});
-        } catch {
-          // If remote fails or offline, update locally in list
+        } catch (err) {
+          if (err.response) {
+            alert(err.response.data?.error || 'Failed to update expense');
+            return;
+          }
+          // If offline, update locally in list
         }
         setRows((prev) =>
           prev.map((r) =>
@@ -86,7 +103,7 @@ export default function Expenses() {
                   ...r,
                   category_id: Number(form.category_id),
                   category_name: categories.find((c) => c.id === Number(form.category_id))?.name || r.category_name,
-                  amount: Number(form.amount),
+                  amount: amt,
                   notes: form.notes,
                   expense_date: form.date,
                   date: form.date,
@@ -96,17 +113,21 @@ export default function Expenses() {
         );
       } else {
         // Adding new expense
-        const payload = { uuid: newUuid(), ...form, amount: Number(form.amount), bank_account_id: paidFrom ? Number(paidFrom) : null };
+        const payload = { uuid: newUuid(), ...form, amount: amt, bank_account_id: paidFrom ? Number(paidFrom) : null };
         try {
           await api.post('/expenses', payload);
           fetchBankAccounts().then(setAccounts).catch(() => {});
-        } catch {
-          adjustBankAccountBalance(paidFrom, -Number(form.amount));
+        } catch (err) {
+          if (err.response) {
+            alert(err.response.data?.error || 'Failed to save expense');
+            return;
+          }
+          adjustBankAccountBalance(paidFrom, -amt);
           setAccounts(getBankAccounts());
           await enqueueOutboxItem({ client_id: payload.uuid, type: 'expense', payload });
           refreshPendingCount();
           setRows((r) => [
-            { ...payload, id: payload.uuid, category_name: categories.find((c) => c.id === Number(form.category_id))?.name },
+            { ...payload, id: payload.uuid, _pendingSync: true, category_name: categories.find((c) => c.id === Number(form.category_id))?.name },
             ...r,
           ]);
         }

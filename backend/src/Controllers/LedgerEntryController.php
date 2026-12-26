@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Helpers\PermissionDeniedException;
 use App\Helpers\Response;
 use App\Helpers\UuidHelper;
+use App\Helpers\ValidationException;
 use App\Middleware\AuthMiddleware;
 use App\Middleware\PermissionMiddleware;
+use App\Services\AuditLogger;
 use PDO;
 
 /**
@@ -58,10 +61,17 @@ class LedgerEntryController
     public function store(string $kind): void
     {
         $claims = AuthMiddleware::authenticate();
-        PermissionMiddleware::require($claims, $this->permissionFor($kind));
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
-        [$result, $status] = $this->createFromSync($kind, $body, $claims);
-        Response::json($result, $status);
+        try {
+            [$result, $status] = $this->createFromSync($kind, $body, $claims);
+            Response::json($result, $status);
+        } catch (PermissionDeniedException $e) {
+            Response::error($e->getMessage(), 403);
+        } catch (ValidationException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (\Throwable $e) {
+            Response::error($e->getMessage(), 500);
+        }
     }
 
     /** @param array<string, mixed> $body @param array<string, mixed> $claims @return array{0: array<string, mixed>, 1: int} */
@@ -71,7 +81,7 @@ class LedgerEntryController
         $k = self::KINDS[$kind];
         $amount = (float) ($body['amount'] ?? 0);
         if ($amount <= 0) {
-            Response::error('Amount must be greater than zero', 422);
+            throw new ValidationException('Amount must be greater than zero');
         }
 
         $uuid = $body['uuid'] ?? UuidHelper::v4();
@@ -82,6 +92,9 @@ class LedgerEntryController
         }
 
         $dateCol = $k['date_col'];
+        $categoryId = !empty($body['category_id']) && ctype_digit((string) $body['category_id'])
+            ? (int) $body['category_id']
+            : null;
         $bankAccountId = ($kind === 'expenses' && !empty($body['bank_account_id']) && ctype_digit((string) $body['bank_account_id']))
             ? (int) $body['bank_account_id']
             : null;
@@ -95,7 +108,7 @@ class LedgerEntryController
                 );
                 $stmt->execute([
                     'uuid' => $uuid,
-                    'category_id' => $body['category_id'] ?? null,
+                    'category_id' => $categoryId,
                     'amount' => $amount,
                     'payment_method_id' => $body['payment_method_id'] ?? null,
                     'bank_account_id' => $bankAccountId,
@@ -110,7 +123,7 @@ class LedgerEntryController
                 );
                 $stmt->execute([
                     'uuid' => $uuid,
-                    'category_id' => $body['category_id'] ?? null,
+                    'category_id' => $categoryId,
                     'amount' => $amount,
                     'payment_method_id' => $body['payment_method_id'] ?? null,
                     'notes' => $body['notes'] ?? null,
@@ -124,10 +137,18 @@ class LedgerEntryController
                 $this->adjustBankBalance($bankAccountId, -$amount);
             }
 
+            AuditLogger::log($this->pdo, $claims, 'create', $k['table'], $newId, [
+                'amount' => $amount,
+                'category_id' => $categoryId,
+                'bank_account_id' => $bankAccountId,
+            ]);
+
             $this->pdo->commit();
             return [['id' => $newId, 'uuid' => $uuid], 201];
         } catch (\Throwable $e) {
-            $this->pdo->rollBack();
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
             throw $e;
         }
     }
@@ -153,6 +174,9 @@ class LedgerEntryController
 
         $dateCol = $k['date_col'];
         $dateVal = $body['date'] ?? $body[$dateCol] ?? date('Y-m-d');
+        $categoryId = !empty($body['category_id']) && ctype_digit((string) $body['category_id'])
+            ? (int) $body['category_id']
+            : null;
         $oldBankId = !empty($existing['bank_account_id']) ? (int) $existing['bank_account_id'] : null;
         $newBankId = array_key_exists('bank_account_id', $body)
             ? (!empty($body['bank_account_id']) && ctype_digit((string) $body['bank_account_id']) ? (int) $body['bank_account_id'] : null)
@@ -171,7 +195,7 @@ class LedgerEntryController
                      WHERE id = :id"
                 );
                 $stmt->execute([
-                    'category_id' => !empty($body['category_id']) ? $body['category_id'] : null,
+                    'category_id' => $categoryId,
                     'amount' => $amount,
                     'bank_account_id' => $newBankId,
                     'notes' => $body['notes'] ?? null,
@@ -194,13 +218,18 @@ class LedgerEntryController
                      WHERE id = :id"
                 );
                 $stmt->execute([
-                    'category_id' => !empty($body['category_id']) ? $body['category_id'] : null,
+                    'category_id' => $categoryId,
                     'amount' => $amount,
                     'notes' => $body['notes'] ?? null,
                     'date' => $dateVal,
                     'id' => $id,
                 ]);
             }
+            AuditLogger::log($this->pdo, $claims, 'update', $k['table'], (int) $id, [
+                'amount' => $amount,
+                'category_id' => $categoryId,
+                'bank_account_id' => $newBankId,
+            ]);
             $this->pdo->commit();
             Response::json(['ok' => true]);
         } catch (\Throwable $e) {
@@ -228,6 +257,9 @@ class LedgerEntryController
                 $this->adjustBankBalance((int) $existing['bank_account_id'], (float) $existing['amount']);
             }
             $this->pdo->prepare("DELETE FROM {$k['table']} WHERE id = :id")->execute(['id' => $id]);
+            AuditLogger::log($this->pdo, $claims, 'delete', $k['table'], (int) $id, [
+                'amount' => (float) $existing['amount'],
+            ]);
             $this->pdo->commit();
             Response::json(['ok' => true]);
         } catch (\Throwable $e) {
