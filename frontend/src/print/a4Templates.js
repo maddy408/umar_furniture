@@ -243,13 +243,22 @@ function prepareInvoiceData(invoice, settings) {
     });
   }
 
-  const paymentTerms = Array.isArray(invoice.payments) && invoice.payments.length > 0
-    ? invoice.payments
+  const allPays = [
+    ...(Array.isArray(invoice.advance_payments)
+      ? invoice.advance_payments.map((p) => ({ ...p, _adv: true }))
+      : []),
+    ...(Array.isArray(invoice.payments) ? invoice.payments : []),
+  ];
+  const paymentTerms = allPays.length > 0
+    ? allPays
         .map((p) => {
-          const name = p.method_name || p.code || p.payment_method;
-          return invoice.payments.length > 1 && p.amount != null
-            ? `${name} (${currency}${Number(p.amount).toFixed(2)})`
-            : name;
+          const base = p.method_name || p.code || p.payment_method;
+          const bankTag = p.account_name ? ` [${p.account_name}]` : '';
+          const advTag = p._adv || Number(p.is_advance) === 1 ? ' (Advance)' : '';
+          const label = `${base}${advTag}${bankTag}`;
+          return allPays.length > 1 && p.amount != null
+            ? `${label} (${currency}${Number(p.amount).toFixed(2)})`
+            : label;
         })
         .filter(Boolean)
         .join(' + ')

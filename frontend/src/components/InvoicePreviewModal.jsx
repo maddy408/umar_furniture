@@ -277,16 +277,36 @@ export default function InvoicePreviewModal({ invoice, settings, onClose }) {
                   <td className="pt-1">{t('pos.grand_total')}</td>
                   <td className="text-right pt-1">{formatCurrency(invoice.grand_total, currency)}</td>
                 </tr>
-                {Array.isArray(invoice.payments) && invoice.payments.length > 0 && (
+                {Number(invoice.advance_amount || 0) > 0 && (
+                  <tr className="text-[11px] font-bold text-emerald-700">
+                    <td>{t('pos.advance_paid')}</td>
+                    <td className="text-right">{formatCurrency(invoice.advance_amount, currency)}</td>
+                  </tr>
+                )}
+                {((Array.isArray(invoice.advance_payments) && invoice.advance_payments.length > 0) ||
+                  (Array.isArray(invoice.payments) && invoice.payments.length > 0)) && (
                   <>
                     <tr className="border-t border-dotted border-neutral-300">
                       <td colSpan={2} className="pt-1.5 text-[10px] font-bold uppercase text-neutral-600">
                         {t('pos.payment_breakdown')}
                       </td>
                     </tr>
-                    {invoice.payments.map((p, idx) => (
+                    {(invoice.advance_payments || []).map((p, idx) => (
+                      <tr key={`adv-${idx}`} className="text-[10px] font-normal">
+                        <td>
+                          {p.method_name || p.code || p.payment_method} ({t('pos.advance_short')})
+                          {p.account_name ? ` — ${p.account_name}` : ''}
+                        </td>
+                        <td className="text-right font-semibold">{formatCurrency(p.amount, currency)}</td>
+                      </tr>
+                    ))}
+                    {(invoice.payments || []).map((p, idx) => (
                       <tr key={idx} className="text-[10px] font-normal">
-                        <td>{p.method_name || p.code || p.payment_method}</td>
+                        <td>
+                          {p.method_name || p.code || p.payment_method}
+                          {Number(p.is_advance) === 1 ? ` (${t('pos.advance_short')})` : ''}
+                          {p.account_name ? ` — ${p.account_name}` : ''}
+                        </td>
                         <td className="text-right font-semibold">{formatCurrency(p.amount, currency)}</td>
                       </tr>
                     ))}

@@ -353,18 +353,84 @@ export default function Reports() {
           )}
 
           {tab === 'payments' && (
-            <Table
-              title={t('reports.tabs.payments')}
-              filenameBase="payments"
-              emptyText={t('reports.no_data')}
-              rows={data}
-              cols={[
-                ['method_name', c('method')],
-                ['count', c('count')],
-                ['total', c('total'), fmt],
-              ]}
-              totalKeys={['count', 'total']}
-            />
+            <div className="space-y-5">
+              {!Array.isArray(data) && data?.summary && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="water-glass-card rounded-2xl p-3.5 border border-[#DCE5EF] dark:border-[#22354B]">
+                    <div className="text-[11px] font-bold text-[#5A6B82]">{t('reports.total_collected')}</div>
+                    <div className="text-lg font-black text-[#0B3D2E] dark:text-[#D4AF37]">
+                      {fmt(data.summary.total_collected)}
+                    </div>
+                  </div>
+                  <div className="water-glass-card rounded-2xl p-3.5 border border-[#DCE5EF] dark:border-[#22354B]">
+                    <div className="text-[11px] font-bold text-[#5A6B82]">{t('reports.advance_collected')}</div>
+                    <div className="text-lg font-black text-emerald-700 dark:text-emerald-400">
+                      {fmt(data.summary.total_advance_collected)}
+                    </div>
+                  </div>
+                  <div className="water-glass-card rounded-2xl p-3.5 border border-[#DCE5EF] dark:border-[#22354B]">
+                    <div className="text-[11px] font-bold text-[#5A6B82]">{t('reports.credit_collected')}</div>
+                    <div className="text-lg font-black text-[#1C2736] dark:text-white">
+                      {fmt(data.summary.total_credit_collected)}
+                    </div>
+                  </div>
+                  <div className="water-glass-card rounded-2xl p-3.5 border border-[#DCE5EF] dark:border-[#22354B]">
+                    <div className="text-[11px] font-bold text-[#5A6B82]">{t('reports.total_outstanding')}</div>
+                    <div className="text-lg font-black text-rose-600 dark:text-rose-400">
+                      {fmt(data.summary.total_outstanding)}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!Array.isArray(data) && Array.isArray(data?.by_bank_account) && (
+                <Table
+                  title={t('reports.collections_by_bank')}
+                  filenameBase="collections_by_bank"
+                  emptyText={t('reports.no_data')}
+                  rows={data.by_bank_account}
+                  cols={[
+                    ['account_name', t('reports.cols.account_name')],
+                    ['bank_name', t('reports.cols.bank_name')],
+                    ['invoice_collected', t('reports.cols.invoice_collected'), fmt],
+                    ['advance_collected', t('reports.cols.advance_collected'), fmt],
+                    ['credit_collected', t('reports.cols.credit_collected'), fmt],
+                    ['total_collected', t('reports.cols.total_collected'), fmt],
+                    ['current_balance', t('reports.cols.current_balance'), fmt],
+                    ['tx_count', c('count')],
+                  ]}
+                  totalKeys={['invoice_collected', 'advance_collected', 'credit_collected', 'total_collected', 'tx_count']}
+                />
+              )}
+
+              <Table
+                title={t('reports.tabs.payments')}
+                filenameBase="payments"
+                emptyText={t('reports.no_data')}
+                rows={Array.isArray(data) ? data : (data?.by_method || [])}
+                cols={
+                  Array.isArray(data)
+                    ? [
+                        ['method_name', c('method')],
+                        ['count', c('count')],
+                        ['total', c('total'), fmt],
+                      ]
+                    : [
+                        ['method_name', c('method')],
+                        ['invoice_total', t('reports.cols.invoice_collected'), fmt],
+                        ['advance_total', t('reports.cols.advance_collected'), fmt],
+                        ['collection_total', t('reports.cols.credit_collected'), fmt],
+                        ['count', c('count')],
+                        ['total', c('total'), fmt],
+                      ]
+                }
+                totalKeys={
+                  Array.isArray(data)
+                    ? ['count', 'total']
+                    : ['invoice_total', 'advance_total', 'collection_total', 'count', 'total']
+                }
+              />
+            </div>
           )}
         </div>
       )}

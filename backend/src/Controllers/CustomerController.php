@@ -280,10 +280,40 @@ class CustomerController
     /** @param array<string, mixed> $body @param array<string, mixed> $claims @return array{0: array<string, mixed>, 1: int} */
     public function recordPaymentFromSync(string $id, array $body, array $claims): array
     {
-        PermissionMiddleware::requireOrThrow($claims, 'customers.manage');
+        $paymentType = ($body['payment_type'] ?? 'collection') === 'advance' ? 'advance' : 'collection';
+        if ($paymentType === 'advance') {
+            if (!PermissionMiddleware::has($claims, 'customers.manage') && !PermissionMiddleware::has($claims, 'pos.access')) {
+                throw new PermissionDeniedException('Insufficient permissions to record advance payment');
+            }
+        } else {
+            PermissionMiddleware::requireOrThrow($claims, 'customers.manage');
+        }
+
+        $this->ensureCustomerPaymentColumns();
+
         $amount = (float) ($body['amount'] ?? 0);
         if ($amount <= 0) {
             throw new ValidationException('Amount must be positive');
+        }
+
+        $pmId = !empty($body['payment_method_id'])
+            ? (int) $body['payment_method_id']
+            : $this->resolvePaymentMethodId((string) ($body['payment_method'] ?? 'cash'));
+        $pmCode = $this->resolvePaymentMethodCode($pmId);
+        $bankAccountId = !empty($body['bank_account_id']) ? (int) $body['bank_account_id'] : null;
+
+        if ($paymentType === 'advance' && in_array($pmCode, ['upi', 'bank_transfer'], true)) {
+            $hasBank = (int) $this->pdo->query('SELECT COUNT(*) FROM bank_accounts WHERE is_active = 1 AND is_default_cash = 0')->fetchColumn();
+            if ($hasBank > 0) {
+                if (!$bankAccountId) {
+                    throw new ValidationException('Please select a receiving bank account for advance payment');
+                }
+                $chk = $this->pdo->prepare('SELECT id FROM bank_accounts WHERE id = :id AND is_active = 1');
+                $chk->execute(['id' => $bankAccountId]);
+                if (!$chk->fetchColumn()) {
+                    throw new ValidationException('Selected receiving bank account is invalid or inactive');
+                }
+            }
         }
 
         $cpayUuid = $body['uuid'] ?? UuidHelper::v4();
@@ -300,6 +330,34 @@ class CustomerController
             $c = $stmt->fetch();
             if (!$c) {
                 throw new \RuntimeException('Customer not found');
+            }
+
+            if ($paymentType === 'advance') {
+                $this->pdo->prepare(
+                    'INSERT INTO customer_payments (uuid, customer_id, invoice_id, payment_method_id, bank_account_id, payment_type, amount, reference_no, notes)
+                     VALUES (:uuid, :cid, NULL, :pm, :bank_id, \'advance\', :amount, :ref, :notes)'
+                )->execute([
+                    'uuid' => $cpayUuid,
+                    'cid' => $id,
+                    'pm' => $pmId,
+                    'bank_id' => $bankAccountId,
+                    'amount' => $amount,
+                    'ref' => $body['reference_no'] ?? null,
+                    'notes' => $body['notes'] ?? 'Advance Payment',
+                ]);
+                $paymentId = (int) $this->pdo->lastInsertId();
+                $this->adjustBankBalance($bankAccountId, $amount, $pmCode);
+                $this->pdo->commit();
+                return [[
+                    'ok' => true,
+                    'payment_id' => $paymentId,
+                    'uuid' => $cpayUuid,
+                    'payment_type' => 'advance',
+                    'amount' => $amount,
+                    'payment_method_id' => $pmId,
+                    'payment_method' => $pmCode,
+                    'bank_account_id' => $bankAccountId,
+                ], 201];
             }
 
             $currentBalance = (float) $c['balance'];
@@ -355,17 +413,19 @@ class CustomerController
             }
 
             $this->pdo->prepare(
-                'INSERT INTO customer_payments (uuid, customer_id, invoice_id, payment_method_id, amount, notes)
-                 VALUES (:uuid, :cid, :inv_id, :pm, :amount, :notes)'
+                'INSERT INTO customer_payments (uuid, customer_id, invoice_id, payment_method_id, bank_account_id, payment_type, amount, notes)
+                 VALUES (:uuid, :cid, :inv_id, :pm, :bank_id, \'collection\', :amount, :notes)'
             )->execute([
                 'uuid' => $cpayUuid,
                 'cid' => $id,
                 'inv_id' => $invoiceId,
-                'pm' => $body['payment_method_id'] ?? 1,
+                'pm' => $pmId,
+                'bank_id' => $bankAccountId,
                 'amount' => $amount,
                 'notes' => $body['notes'] ?? 'Manual customer credit collection',
             ]);
             $paymentId = (int) $this->pdo->lastInsertId();
+            $this->adjustBankBalance($bankAccountId, $amount, $pmCode);
 
             // If extra amount was paid above outstanding debt, record directly in income table for profit & reporting!
             if ($extraIncome > 0) {
@@ -409,11 +469,19 @@ class CustomerController
     public function paymentsList(): void
     {
         AuthMiddleware::authenticate();
+        $this->ensureCustomerPaymentColumns();
         $where = 'WHERE 1=1';
         $params = [];
         if (!empty($_GET['customer_id'])) {
             $where .= ' AND cp.customer_id = :cid';
             $params['cid'] = (int) $_GET['customer_id'];
+        }
+        if (!empty($_GET['payment_type'])) {
+            $where .= ' AND cp.payment_type = :ptype';
+            $params['ptype'] = $_GET['payment_type'];
+        }
+        if (!empty($_GET['unapplied'])) {
+            $where .= ' AND cp.invoice_id IS NULL';
         }
         if (!empty($_GET['from'])) {
             $where .= ' AND cp.created_at >= :from';
@@ -426,11 +494,13 @@ class CustomerController
 
         $stmt = $this->pdo->prepare(
             "SELECT cp.*, c.name AS customer_name, c.phone AS customer_phone,
-                    pm.name AS payment_method_name,
+                    pm.name AS payment_method_name, pm.code AS payment_method_code,
+                    ba.account_name, ba.bank_name, ba.account_number,
                     i.invoice_no
              FROM customer_payments cp
              JOIN customers c ON c.id = cp.customer_id
              LEFT JOIN payment_methods pm ON pm.id = cp.payment_method_id
+             LEFT JOIN bank_accounts ba ON ba.id = cp.bank_account_id
              LEFT JOIN invoices i ON i.id = cp.invoice_id
              {$where}
              ORDER BY cp.created_at DESC, cp.id DESC
@@ -438,5 +508,57 @@ class CustomerController
         );
         $stmt->execute($params);
         Response::json($stmt->fetchAll());
+    }
+
+    private function ensureCustomerPaymentColumns(): void
+    {
+        static $checked = false;
+        if ($checked) {
+            return;
+        }
+        $checked = true;
+        try {
+            $cpCols = $this->pdo->query('DESCRIBE customer_payments')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            if (!in_array('bank_account_id', $cpCols, true)) {
+                $this->pdo->exec('ALTER TABLE customer_payments ADD COLUMN bank_account_id INT NULL AFTER payment_method_id');
+            }
+            if (!in_array('payment_type', $cpCols, true)) {
+                $this->pdo->exec("ALTER TABLE customer_payments ADD COLUMN payment_type VARCHAR(20) NOT NULL DEFAULT 'collection' AFTER bank_account_id");
+            }
+        } catch (\Throwable) {
+        }
+    }
+
+    private function resolvePaymentMethodId(string $code): int
+    {
+        $stmt = $this->pdo->prepare('SELECT id FROM payment_methods WHERE code = :code');
+        $stmt->execute(['code' => $code]);
+        $row = $stmt->fetch();
+        return $row ? (int) $row['id'] : 1;
+    }
+
+    private function resolvePaymentMethodCode(int $id): string
+    {
+        $stmt = $this->pdo->prepare('SELECT code FROM payment_methods WHERE id = :id');
+        $stmt->execute(['id' => $id]);
+        return (string) ($stmt->fetchColumn() ?: 'cash');
+    }
+
+    private function adjustBankBalance(?int $bankAccountId, float $delta, string $pmCode): void
+    {
+        if (abs($delta) < 0.001) {
+            return;
+        }
+        $targetId = $bankAccountId;
+        if (!$targetId && $pmCode === 'cash') {
+            $cashId = $this->pdo->query('SELECT id FROM bank_accounts WHERE is_default_cash = 1 AND is_active = 1 ORDER BY id ASC LIMIT 1')->fetchColumn();
+            if ($cashId) {
+                $targetId = (int) $cashId;
+            }
+        }
+        if ($targetId) {
+            $this->pdo->prepare('UPDATE bank_accounts SET balance = ROUND(balance + :delta, 2) WHERE id = :id')
+                ->execute(['delta' => $delta, 'id' => $targetId]);
+        }
     }
 }

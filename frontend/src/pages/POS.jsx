@@ -22,6 +22,7 @@ import {
   newUuid,
 } from '../db/db';
 import { refreshPendingCount } from '../db/syncService';
+import { fetchBankAccounts } from '../utils/bankAccounts';
 import { openReceiptWindow } from '../print/receipt';
 import InvoicePreviewModal from '../components/InvoicePreviewModal';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
@@ -100,17 +101,25 @@ export default function POS() {
   // Category selection
   const [selectedCategory, setSelectedCategory] = useState('all');
 
-  // Payment method
+  // Payment method & bank accounts
   const [paymentMethods, setPaymentMethods] = useState([]);
+  const [bankAccounts, setBankAccounts] = useState([]);
+  const [selectedBankAccountId, setSelectedBankAccountId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paidAmount, setPaidAmount] = useState('');
+  const [advanceAmount, setAdvanceAmount] = useState('');
+  const [advanceMethod, setAdvanceMethod] = useState('cash');
+  const [advanceBankAccountId, setAdvanceBankAccountId] = useState('');
+  const [recordedAdvance, setRecordedAdvance] = useState(null);
+  const [unappliedAdvances, setUnappliedAdvances] = useState([]);
+  const [savingAdvance, setSavingAdvance] = useState(false);
   const [isGstBill, setIsGstBill] = useState(true);
   const [showSplitModal, setShowSplitModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const openPaymentModalRef = useRef(null);
   const [splitRows, setSplitRows] = useState([
-    { id: 1, payment_method: 'upi', amount: '' },
-    { id: 2, payment_method: 'cash', amount: '' },
+    { id: 1, payment_method: 'upi', amount: '', bank_account_id: '' },
+    { id: 2, payment_method: 'cash', amount: '', bank_account_id: '' },
   ]);
 
   // Discount Type: fixed (₹) or percent (%)
@@ -228,6 +237,10 @@ export default function POS() {
     } catch {
       setCustomers(await getCachedCustomers());
     }
+    try {
+      const banks = await fetchBankAccounts();
+      setBankAccounts(Array.isArray(banks) ? banks : []);
+    } catch {}
   };
 
   const refreshHeldBills = async () => {
@@ -252,6 +265,10 @@ export default function POS() {
             discount_type: payload.discount_type || s.discount_type || 'fixed',
             discount_value: payload.discount_value || s.discount_value || '',
             payment_method: payload.payment_method || s.payment_method || 'cash',
+            advance_amount: payload.advance_amount || '',
+            advance_method: payload.advance_method || 'cash',
+            advance_bank_account_id: payload.advance_bank_account_id || '',
+            recorded_advance: payload.recorded_advance || null,
             held_at: s.created_at || payload.held_at || new Date().toISOString(),
           };
         });
@@ -691,6 +708,42 @@ export default function POS() {
     return { totalItems, subtotal, itemDiscount, couponDiscount, tax, extraCharges, grandTotal };
   }, [cart, discountType, discountValue, isGstBill, deliveryCharge, loadCharge]);
 
+  const nonCashBankAccounts = useMemo(() => {
+    const active = (bankAccounts || []).filter((a) => Number(a.is_active ?? 1) === 1);
+    const nonCash = active.filter((a) => Number(a.is_default_cash) !== 1);
+    return nonCash.length > 0 ? nonCash : active;
+  }, [bankAccounts]);
+
+  const formatBankLabel = (acc) => {
+    if (!acc) return '';
+    const last4 = acc.account_number ? ` • ${String(acc.account_number).slice(-4)}` : '';
+    return `${acc.account_name} (${acc.bank_name}${last4})`;
+  };
+
+  const effectiveAdvance = useMemo(() => {
+    if (recordedAdvance) return Math.round((Number(recordedAdvance.amount) || 0) * 100) / 100;
+    return Math.round(Math.max(0, parseFloat(advanceAmount) || 0) * 100) / 100;
+  }, [recordedAdvance, advanceAmount]);
+
+  const remainingAfterAdvance = useMemo(() => {
+    return Math.max(0, Math.round((totals.grandTotal - effectiveAdvance) * 100) / 100);
+  }, [totals.grandTotal, effectiveAdvance]);
+
+  useEffect(() => {
+    if (!selectedCustomerId) {
+      setUnappliedAdvances([]);
+      return;
+    }
+    api
+      .get('/customer-payments', {
+        params: { customer_id: selectedCustomerId, payment_type: 'advance', unapplied: 1 },
+      })
+      .then(({ data }) => {
+        setUnappliedAdvances(Array.isArray(data) ? data : []);
+      })
+      .catch(() => setUnappliedAdvances([]));
+  }, [selectedCustomerId]);
+
   const splitReceivedTotal = useMemo(() => {
     return Math.round(splitRows.reduce((sum, r) => sum + Math.max(0, parseFloat(r.amount) || 0), 0) * 100) / 100;
   }, [splitRows]);
@@ -701,9 +754,85 @@ export default function POS() {
     } else if (paymentMethod === 'split') {
       setPaidAmount(splitReceivedTotal.toFixed(2));
     } else {
-      setPaidAmount(totals.grandTotal.toFixed(2));
+      setPaidAmount(remainingAfterAdvance.toFixed(2));
     }
-  }, [totals.grandTotal, paymentMethod, splitReceivedTotal]);
+  }, [remainingAfterAdvance, paymentMethod, splitReceivedTotal]);
+
+  const saveAdvancePayment = async () => {
+    const amt = Math.round(Math.max(0, parseFloat(advanceAmount) || 0) * 100) / 100;
+    if (amt <= 0) {
+      alert(t('pos.advance_amount_required'));
+      return;
+    }
+    if (!selectedCustomerId) {
+      alert(t('pos.advance_customer_required'));
+      return;
+    }
+    if (['upi', 'bank_transfer'].includes(advanceMethod) && nonCashBankAccounts.length > 0 && !advanceBankAccountId) {
+      alert(t('pos.select_bank_required'));
+      return;
+    }
+    setSavingAdvance(true);
+    const uuid = newUuid();
+    const payload = {
+      uuid,
+      payment_type: 'advance',
+      payment_method: advanceMethod,
+      bank_account_id: ['upi', 'bank_transfer'].includes(advanceMethod) && advanceBankAccountId ? Number(advanceBankAccountId) : null,
+      amount: amt,
+      notes: 'POS Advance Payment',
+    };
+    const bankAcc = bankAccounts.find((b) => String(b.id) === String(payload.bank_account_id));
+    try {
+      const { data } = await api.post(`/customers/${selectedCustomerId}/payments`, payload);
+      const saved = {
+        id: data.payment_id || null,
+        uuid: data.uuid || uuid,
+        amount: amt,
+        payment_method: advanceMethod,
+        bank_account_id: payload.bank_account_id,
+        account_name: bankAcc?.account_name || '',
+        bank_name: bankAcc?.bank_name || '',
+      };
+      setRecordedAdvance(saved);
+      setUnappliedAdvances((prev) => [
+        {
+          id: saved.id,
+          uuid: saved.uuid,
+          amount: amt,
+          payment_method_code: advanceMethod,
+          bank_account_id: payload.bank_account_id,
+          account_name: saved.account_name,
+          bank_name: saved.bank_name,
+        },
+        ...prev,
+      ]);
+      setMessage(t('pos.advance_saved_msg'));
+    } catch (err) {
+      if (err.response) {
+        alert(err.response.data?.error || 'Failed to save advance');
+      } else {
+        await enqueueOutboxItem({
+          client_id: uuid,
+          type: 'customer_payment',
+          payload: { ...payload, customer_id: selectedCustomerId },
+        });
+        refreshPendingCount();
+        setRecordedAdvance({
+          id: null,
+          uuid,
+          amount: amt,
+          payment_method: advanceMethod,
+          bank_account_id: payload.bank_account_id,
+          account_name: bankAcc?.account_name || '',
+          bank_name: bankAcc?.bank_name || '',
+        });
+        setMessage(t('pos.advance_saved_msg'));
+      }
+    } finally {
+      setSavingAdvance(false);
+    }
+  };
 
   const holdBill = async () => {
     if (cart.length === 0) return;
@@ -717,6 +846,10 @@ export default function POS() {
       discount_type: discountType,
       discount_value: discountValue,
       payment_method: paymentMethod,
+      advance_amount: advanceAmount,
+      advance_method: advanceMethod,
+      advance_bank_account_id: advanceBankAccountId,
+      recorded_advance: recordedAdvance,
       held_at: new Date().toISOString(),
     };
 
@@ -760,6 +893,10 @@ export default function POS() {
     setDiscountType(held.discount_type || 'fixed');
     setDiscountValue(held.discount_value || '');
     setPaymentMethod(held.payment_method || 'cash');
+    setAdvanceAmount(held.advance_amount || (held.recorded_advance ? String(held.recorded_advance.amount) : ''));
+    setAdvanceMethod(held.advance_method || held.recorded_advance?.payment_method || 'cash');
+    setAdvanceBankAccountId(held.advance_bank_account_id || held.recorded_advance?.bank_account_id || '');
+    setRecordedAdvance(held.recorded_advance || null);
 
     // Remove locally
     await removeLocalHeldBill(held.uuid);
@@ -784,11 +921,16 @@ export default function POS() {
     clearCart();
     setDiscountValue('');
     setPaymentMethod('cash');
+    setSelectedBankAccountId('');
+    setAdvanceAmount('');
+    setAdvanceMethod('cash');
+    setAdvanceBankAccountId('');
+    setRecordedAdvance(null);
     setShowPaymentModal(false);
     setShowSplitModal(false);
     setSplitRows([
-      { id: 1, payment_method: 'upi', amount: '' },
-      { id: 2, payment_method: 'cash', amount: '' },
+      { id: 1, payment_method: 'upi', amount: '', bank_account_id: '' },
+      { id: 2, payment_method: 'cash', amount: '', bank_account_id: '' },
     ]);
     setSelectedCustomerId('');
     setCustomerSearch('');
@@ -865,14 +1007,44 @@ export default function POS() {
     if (cart.length === 0) return;
     const activeMethod = typeof overrideMethod === 'string' ? overrideMethod : paymentMethod;
 
+    const targetTotal = Math.round(totals.grandTotal * 100) / 100;
+    if (effectiveAdvance > targetTotal + 0.05) {
+      alert(t('pos.advance_exceeds_total'));
+      return;
+    }
+
+    if (
+      !recordedAdvance &&
+      effectiveAdvance > 0 &&
+      ['upi', 'bank_transfer'].includes(advanceMethod) &&
+      nonCashBankAccounts.length > 0 &&
+      !advanceBankAccountId
+    ) {
+      alert(t('pos.select_bank_required'));
+      return;
+    }
+
+    const remainingTarget = remainingAfterAdvance;
+
     // Validation: If Credit payment method, customer selection is mandatory!
-    if (activeMethod === 'credit' && !selectedCustomerId) {
+    if (activeMethod === 'credit' && !selectedCustomerId && remainingTarget > 0.05) {
       alert(t('pos.credit_customer_error'));
       setMessage('Error: Please select a customer to give Credit.');
       return;
     }
 
-    // Validation: Split payment rows (supports Cash, UPI, Bank Transfer, Card, Wallet + partial credit)
+    if (
+      ['upi', 'bank_transfer'].includes(activeMethod) &&
+      remainingTarget > 0 &&
+      nonCashBankAccounts.length > 0 &&
+      !selectedBankAccountId
+    ) {
+      alert(t('pos.select_bank_required'));
+      setShowPaymentModal(true);
+      return;
+    }
+
+    // Validation: Split payment rows (supports Cash, UPI, Bank Transfer, Card + partial credit)
     let splitPaid = 0;
     let paymentsPayload = undefined;
 
@@ -880,25 +1052,37 @@ export default function POS() {
       const validRows = splitRows
         .map((r) => ({
           payment_method: r.payment_method || 'cash',
+          bank_account_id:
+            ['upi', 'bank_transfer'].includes(r.payment_method) && r.bank_account_id
+              ? Number(r.bank_account_id)
+              : null,
           amount: Math.round(Math.max(0, parseFloat(r.amount) || 0) * 100) / 100,
         }))
         .filter((r) => r.amount > 0);
 
-      if (validRows.length === 0) {
+      if (validRows.length === 0 && remainingTarget > 0) {
+        setShowSplitModal(true);
+        return;
+      }
+
+      const missingBank = validRows.find(
+        (r) => ['upi', 'bank_transfer'].includes(r.payment_method) && nonCashBankAccounts.length > 0 && !r.bank_account_id
+      );
+      if (missingBank) {
+        alert(t('pos.select_bank_required'));
         setShowSplitModal(true);
         return;
       }
 
       splitPaid = Math.round(validRows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
-      const targetTotal = Math.round(totals.grandTotal * 100) / 100;
 
-      if (splitPaid > targetTotal + 0.05) {
-        alert(t('pos.split_exceeds_total', { received: splitPaid, total: targetTotal }));
-        setMessage(`Split total (${splitPaid}) exceeds Grand Total (${targetTotal})`);
+      if (splitPaid > remainingTarget + 0.05) {
+        alert(t('pos.split_exceeds_total', { received: splitPaid, total: remainingTarget }));
+        setMessage(`Split total (${splitPaid}) exceeds Remaining Total (${remainingTarget})`);
         return;
       }
 
-      const remainingDue = Math.round(Math.max(0, targetTotal - splitPaid) * 100) / 100;
+      const remainingDue = Math.round(Math.max(0, remainingTarget - splitPaid) * 100) / 100;
       if (remainingDue > 0.05 && !selectedCustomerId) {
         alert(t('pos.split_credit_customer_error'));
         setMessage('Error: Customer required for credit balance.');
@@ -911,18 +1095,33 @@ export default function POS() {
     const createdAt = new Date().toISOString();
     const uuid = newUuid();
 
-    const salePaidAmount = activeMethod === 'split'
+    const finalPaidAmount = activeMethod === 'split'
       ? splitPaid
       : activeMethod === 'credit'
       ? 0
-      : Number(paidAmount || totals.grandTotal);
+      : Math.max(0, Math.round((parseFloat(paidAmount) || 0) * 100) / 100);
+
+    const totalPaidWithAdvance = Math.round((effectiveAdvance + finalPaidAmount) * 100) / 100;
+    const singleBankId =
+      ['upi', 'bank_transfer'].includes(activeMethod) && selectedBankAccountId
+        ? Number(selectedBankAccountId)
+        : null;
 
     const salePayload = {
       uuid,
       customer_id: selectedCustomerId || null,
       customer_name: activeCustomer?.name || 'Walk-in Customer',
       payment_method: activeMethod,
-      paid_amount: salePaidAmount,
+      bank_account_id: singleBankId,
+      final_paid_amount: finalPaidAmount,
+      paid_amount: totalPaidWithAdvance,
+      advance_amount: effectiveAdvance,
+      advance_payment_method: recordedAdvance ? recordedAdvance.payment_method : advanceMethod,
+      advance_bank_account_id: recordedAdvance
+        ? recordedAdvance.bank_account_id
+        : (['upi', 'bank_transfer'].includes(advanceMethod) && advanceBankAccountId ? Number(advanceBankAccountId) : null),
+      advance_payment_id: recordedAdvance?.id || null,
+      advance_payment_uuid: recordedAdvance?.uuid || null,
       subtotal: totals.subtotal,
       discount_amount: totals.couponDiscount,
       tax_amount: totals.tax,
@@ -977,6 +1176,33 @@ export default function POS() {
       refreshPendingCount();
     }
 
+    const lookupBank = (bId) => bankAccounts.find((b) => String(b.id) === String(bId));
+    const advBank = lookupBank(salePayload.advance_bank_account_id);
+    const offlineFinalPayments = paymentsPayload
+      ? paymentsPayload.map((p) => {
+          const b = lookupBank(p.bank_account_id);
+          return {
+            method_name: p.payment_method,
+            code: p.payment_method,
+            amount: p.amount,
+            bank_account_id: p.bank_account_id,
+            account_name: b?.account_name || '',
+            bank_name: b?.bank_name || '',
+          };
+        })
+      : finalPaidAmount > 0
+      ? [
+          {
+            method_name: activeMethod,
+            code: activeMethod,
+            amount: finalPaidAmount,
+            bank_account_id: singleBankId,
+            account_name: lookupBank(singleBankId)?.account_name || '',
+            bank_name: lookupBank(singleBankId)?.bank_name || '',
+          },
+        ]
+      : [];
+
     setCompletedInvoicePreview({
       invoice_no: `OFFLINE-${uuid.slice(0, 8)}`,
       created_at: createdAt,
@@ -984,9 +1210,21 @@ export default function POS() {
       customer_phone: activeCustomer?.phone || null,
       customer_address: activeCustomer?.address || null,
       customer_gstin: activeCustomer?.gstin || null,
-      paid_amount: salePaidAmount,
-      balance_amount: Math.max(0, Math.round((totals.grandTotal - salePaidAmount) * 100) / 100),
-      payments: paymentsPayload || [{ method_name: activeMethod, code: activeMethod, amount: salePaidAmount }],
+      advance_amount: effectiveAdvance,
+      advance_payments: effectiveAdvance > 0
+        ? [
+            {
+              amount: effectiveAdvance,
+              method_name: salePayload.advance_payment_method,
+              code: salePayload.advance_payment_method,
+              account_name: advBank?.account_name || '',
+              bank_name: advBank?.bank_name || '',
+            },
+          ]
+        : [],
+      paid_amount: totalPaidWithAdvance,
+      balance_amount: Math.max(0, Math.round((totals.grandTotal - totalPaidWithAdvance) * 100) / 100),
+      payments: offlineFinalPayments,
       items: cart.map((l) => ({
         product_name_snapshot: l.product_name,
         hsn_code: l.hsn_code || null,
@@ -1492,6 +1730,140 @@ export default function POS() {
             </div>
           </div>
 
+          {/* Advance Paid Section */}
+          <div className="p-2 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B] space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-black uppercase text-[#0B3D2E] dark:text-[#F5E18E]">
+                  {t('pos.advance_paid')}
+                </span>
+                {recordedAdvance && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 text-[10px] font-bold">
+                    {t('pos.advance_recorded_badge')}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3 text-[11px] font-bold">
+                <span className="text-[#5A6B82]">
+                  {t('pos.bill_total')}: <strong className="text-[#1C2736] dark:text-white">{formatCurrency(totals.grandTotal, currency)}</strong>
+                </span>
+                <span className="text-[#5A6B82]">
+                  {t('pos.advance_short')}: <strong className="text-emerald-700 dark:text-emerald-400">{formatCurrency(effectiveAdvance, currency)}</strong>
+                </span>
+                <span className="text-[#5A6B82]">
+                  {t('pos.remaining_balance')}: <strong className="text-[#0B3D2E] dark:text-[#D4AF37]">{formatCurrency(remainingAfterAdvance, currency)}</strong>
+                </span>
+              </div>
+            </div>
+
+            {unappliedAdvances.length > 0 && !recordedAdvance && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                <span className="font-bold text-[#5A6B82]">{t('pos.existing_advances')}:</span>
+                {unappliedAdvances.map((adv) => (
+                  <button
+                    key={adv.id || adv.uuid}
+                    type="button"
+                    onClick={() => {
+                      setRecordedAdvance({
+                        id: adv.id,
+                        uuid: adv.uuid,
+                        amount: Number(adv.amount),
+                        payment_method: adv.payment_method_code || 'cash',
+                        bank_account_id: adv.bank_account_id || null,
+                        account_name: adv.account_name || '',
+                        bank_name: adv.bank_name || '',
+                      });
+                      setAdvanceAmount(String(adv.amount));
+                      setAdvanceMethod(adv.payment_method_code || 'cash');
+                      setAdvanceBankAccountId(adv.bank_account_id ? String(adv.bank_account_id) : '');
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-[#E6F2EB] dark:bg-[#1A2A3D] text-[#0B3D2E] dark:text-[#F5E18E] border border-[#0B3D2E]/30 font-bold cursor-pointer hover:opacity-80"
+                  >
+                    {formatCurrency(adv.amount, currency)} ({adv.payment_method_name || adv.payment_method_code || 'Cash'}
+                    {adv.account_name ? ` • ${adv.account_name}` : ''})
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
+              <div className="sm:col-span-3">
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  disabled={Boolean(recordedAdvance)}
+                  value={advanceAmount}
+                  onChange={(e) => setAdvanceAmount(e.target.value)}
+                  placeholder={`${t('pos.advance_amount')} (${currency})`}
+                  className="w-full px-2 py-1 rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] text-xs font-bold text-right disabled:opacity-60"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <select
+                  disabled={Boolean(recordedAdvance)}
+                  value={advanceMethod}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setAdvanceMethod(val);
+                    if (!['upi', 'bank_transfer'].includes(val)) setAdvanceBankAccountId('');
+                  }}
+                  className="w-full px-2 py-1 rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] text-xs font-bold disabled:opacity-60"
+                >
+                  <option value="cash">{t('pos.cash')}</option>
+                  <option value="upi">{t('pos.upi_gpay_phonepe')}</option>
+                  <option value="bank_transfer">{t('pos.bank_transfer')}</option>
+                  <option value="card">{t('pos.card')}</option>
+                </select>
+              </div>
+              <div className="sm:col-span-4">
+                {['upi', 'bank_transfer'].includes(advanceMethod) ? (
+                  <select
+                    disabled={Boolean(recordedAdvance)}
+                    value={advanceBankAccountId}
+                    onChange={(e) => setAdvanceBankAccountId(e.target.value)}
+                    className="w-full px-2 py-1 rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] text-xs font-bold disabled:opacity-60"
+                  >
+                    <option value="">{t('pos.select_bank_account')}</option>
+                    {nonCashBankAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {formatBankLabel(acc)}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="text-[10px] text-[#5A6B82] px-1">
+                    {t('pos.no_bank_needed_cash')}
+                  </div>
+                )}
+              </div>
+              <div className="sm:col-span-2 flex justify-end gap-1">
+                {recordedAdvance ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecordedAdvance(null);
+                      setAdvanceAmount('');
+                      setAdvanceBankAccountId('');
+                    }}
+                    className="w-full py-1 px-2 rounded-lg border border-rose-300 text-rose-600 text-[10px] font-bold cursor-pointer"
+                  >
+                    {t('pos.clear_advance')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={savingAdvance || !(parseFloat(advanceAmount) > 0)}
+                    onClick={saveAdvancePayment}
+                    className="w-full py-1 px-2 rounded-lg bg-[#0B3D2E] text-[#F5E18E] text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    {savingAdvance ? '...' : t('pos.save_advance')}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Delivery Charge, Load Charge & Delivery Date */}
           <div className="grid grid-cols-3 gap-2 mb-2">
             <div className="p-1.5 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
@@ -1960,10 +2332,17 @@ export default function POS() {
               </div>
               <div className="flex items-center gap-3">
                 <div className="text-right">
-                  <div className="text-[10px] font-bold uppercase text-[#5A6B82]">{t('pos.bill_total')}</div>
-                  <div className="text-lg font-black text-[#0B3D2E] dark:text-[#D4AF37]">
-                    {formatCurrency(totals.grandTotal, currency)}
+                  <div className="text-[10px] font-bold uppercase text-[#5A6B82]">
+                    {effectiveAdvance > 0 ? t('pos.remaining_to_pay') : t('pos.bill_total')}
                   </div>
+                  <div className="text-lg font-black text-[#0B3D2E] dark:text-[#D4AF37]">
+                    {formatCurrency(effectiveAdvance > 0 ? remainingAfterAdvance : totals.grandTotal, currency)}
+                  </div>
+                  {effectiveAdvance > 0 && (
+                    <div className="text-[10px] font-semibold text-[#5A6B82]">
+                      {t('pos.bill_total')}: {formatCurrency(totals.grandTotal, currency)} − {t('pos.advance_short')}: {formatCurrency(effectiveAdvance, currency)}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -2021,6 +2400,26 @@ export default function POS() {
               </div>
             </div>
 
+            {['upi', 'bank_transfer'].includes(paymentMethod) && (
+              <div className="p-3 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B] space-y-1.5">
+                <label className="block text-[11px] font-bold uppercase text-[#5A6B82]">
+                  {t('pos.receiving_bank_account')} *
+                </label>
+                <select
+                  value={selectedBankAccountId}
+                  onChange={(e) => setSelectedBankAccountId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] text-xs font-bold"
+                >
+                  <option value="">{t('pos.select_bank_account')}</option>
+                  {nonCashBankAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {formatBankLabel(acc)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {paymentMethod !== 'split' && (
               <div className="p-3 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B] flex items-center justify-between gap-3">
                 <span className="text-xs font-bold text-[#5A6B82]">{t('pos.paid_received')} ({currency})</span>
@@ -2076,7 +2475,15 @@ export default function POS() {
                   {t('pos.split_payment_title')}
                 </h3>
                 <div className="text-[11px] font-bold text-[#5A6B82]">
-                  {t('pos.bill_total')}: <span className="text-[#0B3D2E] dark:text-[#D4AF37]">{formatCurrency(totals.grandTotal, currency)}</span>
+                  {effectiveAdvance > 0 ? t('pos.remaining_to_pay') : t('pos.bill_total')}:{' '}
+                  <span className="text-[#0B3D2E] dark:text-[#D4AF37]">
+                    {formatCurrency(remainingAfterAdvance, currency)}
+                  </span>
+                  {effectiveAdvance > 0 && (
+                    <span className="ml-2 text-[10px]">
+                      ({t('pos.advance_short')}: {formatCurrency(effectiveAdvance, currency)})
+                    </span>
+                  )}
                 </div>
               </div>
               <button
@@ -2088,52 +2495,77 @@ export default function POS() {
               </button>
             </div>
 
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
               {splitRows.map((row, idx) => (
-                <div key={row.id} className="flex items-center gap-2">
-                  <select
-                    value={row.payment_method}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, payment_method: val } : r)));
-                    }}
-                    className="flex-1 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-[#F4F7FB] dark:bg-[#0B131E] px-3 py-2 text-xs font-bold"
-                  >
-                    {(paymentMethods.length > 0
-                      ? paymentMethods.filter((m) => !['split', 'credit', 'wallet'].includes(m.code))
-                      : [
-                          { code: 'cash', name: t('pos.cash') },
-                          { code: 'upi', name: 'UPI (GPay/PhonePe)' },
-                          { code: 'bank_transfer', name: t('pos.bank_transfer') },
-                          { code: 'card', name: t('pos.card') },
-                        ]
-                    ).map((m) => (
-                      <option key={m.code} value={m.code}>
-                        {m.code === 'upi' ? 'UPI (GPay/PhonePe)' : m.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={row.amount}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: val } : r)));
-                    }}
-                    placeholder="0.00"
-                    className="w-28 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#0B131E] px-3 py-2 text-xs font-black text-right"
-                  />
-                  <button
-                    type="button"
-                    disabled={splitRows.length <= 1}
-                    onClick={() => setSplitRows((prev) => prev.filter((_, i) => i !== idx))}
-                    className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer"
-                    title={t('pos.remove')}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                <div key={row.id} className="space-y-1 p-2 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={row.payment_method}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSplitRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? { ...r, payment_method: val, bank_account_id: ['upi', 'bank_transfer'].includes(val) ? r.bank_account_id : '' }
+                              : r
+                          )
+                        );
+                      }}
+                      className="flex-1 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-3 py-2 text-xs font-bold"
+                    >
+                      {(paymentMethods.length > 0
+                        ? paymentMethods.filter((m) => !['split', 'credit', 'wallet'].includes(m.code))
+                        : [
+                            { code: 'cash', name: t('pos.cash') },
+                            { code: 'upi', name: 'UPI (GPay/PhonePe)' },
+                            { code: 'bank_transfer', name: t('pos.bank_transfer') },
+                            { code: 'card', name: t('pos.card') },
+                          ]
+                      ).map((m) => (
+                        <option key={m.code} value={m.code}>
+                          {m.code === 'upi' ? 'UPI (GPay/PhonePe)' : m.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={row.amount}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: val } : r)));
+                      }}
+                      placeholder="0.00"
+                      className="w-28 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-3 py-2 text-xs font-black text-right"
+                    />
+                    <button
+                      type="button"
+                      disabled={splitRows.length <= 1}
+                      onClick={() => setSplitRows((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer"
+                      title={t('pos.remove')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {['upi', 'bank_transfer'].includes(row.payment_method) && (
+                    <select
+                      value={row.bank_account_id || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, bank_account_id: val } : r)));
+                      }}
+                      className="w-full rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-2.5 py-1.5 text-[11px] font-bold"
+                    >
+                      <option value="">{t('pos.select_bank_account')} *</option>
+                      {nonCashBankAccounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {formatBankLabel(acc)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               ))}
             </div>
@@ -2141,10 +2573,10 @@ export default function POS() {
             <button
               type="button"
               onClick={() => {
-                const rem = Math.max(0, Math.round((totals.grandTotal - splitReceivedTotal) * 100) / 100);
+                const rem = Math.max(0, Math.round((remainingAfterAdvance - splitReceivedTotal) * 100) / 100);
                 setSplitRows((prev) => [
                   ...prev,
-                  { id: Date.now(), payment_method: 'cash', amount: rem > 0 ? String(rem) : '' },
+                  { id: Date.now(), payment_method: 'cash', amount: rem > 0 ? String(rem) : '', bank_account_id: '' },
                 ]);
               }}
               className="w-full py-1.5 rounded-xl border border-dashed border-[#0B3D2E] dark:border-[#D4AF37] text-[#0B3D2E] dark:text-[#F5E18E] text-xs font-bold hover:bg-[#E6F2EB]/50 cursor-pointer"
@@ -2153,7 +2585,7 @@ export default function POS() {
             </button>
 
             {(() => {
-              const target = Math.round(totals.grandTotal * 100) / 100;
+              const target = remainingAfterAdvance;
               const rem = Math.round((target - splitReceivedTotal) * 100) / 100;
               const exceeds = splitReceivedTotal > target + 0.05;
               return (
@@ -2190,9 +2622,20 @@ export default function POS() {
               <button
                 type="button"
                 onClick={() => {
-                  const target = Math.round(totals.grandTotal * 100) / 100;
-                  if (splitReceivedTotal <= 0) {
+                  const target = remainingAfterAdvance;
+                  if (splitReceivedTotal <= 0 && target > 0) {
                     alert(t('pos.split_min_one'));
+                    return;
+                  }
+                  const missingBank = splitRows.find(
+                    (r) =>
+                      parseFloat(r.amount) > 0 &&
+                      ['upi', 'bank_transfer'].includes(r.payment_method) &&
+                      nonCashBankAccounts.length > 0 &&
+                      !r.bank_account_id
+                  );
+                  if (missingBank) {
+                    alert(t('pos.select_bank_required'));
                     return;
                   }
                   if (splitReceivedTotal > target + 0.05) {

@@ -530,15 +530,202 @@ class ReportController
         $claims = AuthMiddleware::authenticate();
         PermissionMiddleware::require($claims, 'reports.view');
         [$from, $to] = $this->dateRange();
-        $stmt = $this->pdo->prepare(
-            "SELECT pm.name AS method_name, COALESCE(SUM(ip.amount),0) AS total, COUNT(*) AS count
+
+        // Ensure new columns exist when queried before any invoice/payment is created
+        try {
+            $ipCols = $this->pdo->query('DESCRIBE invoice_payments')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            if (!in_array('bank_account_id', $ipCols, true)) {
+                $this->pdo->exec('ALTER TABLE invoice_payments ADD COLUMN bank_account_id INT NULL AFTER payment_method_id');
+            }
+            if (!in_array('is_advance', $ipCols, true)) {
+                $this->pdo->exec('ALTER TABLE invoice_payments ADD COLUMN is_advance TINYINT(1) NOT NULL DEFAULT 0 AFTER bank_account_id');
+            }
+            $cpCols = $this->pdo->query('DESCRIBE customer_payments')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            if (!in_array('bank_account_id', $cpCols, true)) {
+                $this->pdo->exec('ALTER TABLE customer_payments ADD COLUMN bank_account_id INT NULL AFTER payment_method_id');
+            }
+            if (!in_array('payment_type', $cpCols, true)) {
+                $this->pdo->exec("ALTER TABLE customer_payments ADD COLUMN payment_type VARCHAR(20) NOT NULL DEFAULT 'collection' AFTER bank_account_id");
+            }
+        } catch (\Throwable) {
+        }
+
+        $accounts = $this->pdo->query('SELECT id, account_name, bank_name, account_number, is_default_cash, is_active, balance FROM bank_accounts WHERE is_active = 1 ORDER BY is_default_cash DESC, id ASC')->fetchAll();
+        $defaultCashId = null;
+        $bankMap = [];
+        foreach ($accounts as $acc) {
+            if ((int) $acc['is_default_cash'] === 1 && $defaultCashId === null) {
+                $defaultCashId = (int) $acc['id'];
+            }
+            $bankMap[(int) $acc['id']] = [
+                'bank_account_id' => (int) $acc['id'],
+                'account_name' => $acc['account_name'],
+                'bank_name' => $acc['bank_name'],
+                'account_number' => $acc['account_number'] ?? '',
+                'is_default_cash' => (int) $acc['is_default_cash'],
+                'current_balance' => round((float) $acc['balance'], 2),
+                'invoice_collected' => 0.0,
+                'advance_collected' => 0.0,
+                'credit_collected' => 0.0,
+                'total_collected' => 0.0,
+                'tx_count' => 0,
+            ];
+        }
+        $unassignedRow = [
+            'bank_account_id' => 0,
+            'account_name' => 'Card / Other Unassigned',
+            'bank_name' => 'Unassigned',
+            'account_number' => '',
+            'is_default_cash' => 0,
+            'current_balance' => 0.0,
+            'invoice_collected' => 0.0,
+            'advance_collected' => 0.0,
+            'credit_collected' => 0.0,
+            'total_collected' => 0.0,
+            'tx_count' => 0,
+        ];
+
+        $methodMap = [];
+        $ensureMethod = function (int $pmId, string $name, string $code) use (&$methodMap): void {
+            if (!isset($methodMap[$pmId])) {
+                $methodMap[$pmId] = [
+                    'payment_method_id' => $pmId,
+                    'method_name' => $name,
+                    'code' => $code,
+                    'invoice_total' => 0.0,
+                    'advance_total' => 0.0,
+                    'collection_total' => 0.0,
+                    'total' => 0.0,
+                    'count' => 0,
+                ];
+            }
+        };
+
+        // 1. Invoice payments (completed invoices in date range)
+        $ipStmt = $this->pdo->prepare(
+            "SELECT ip.payment_method_id, pm.name AS method_name, pm.code,
+                    ip.bank_account_id, ip.is_advance,
+                    COALESCE(SUM(ip.amount), 0) AS total, COUNT(*) AS cnt
              FROM invoice_payments ip
              JOIN payment_methods pm ON pm.id = ip.payment_method_id
              JOIN invoices i ON i.id = ip.invoice_id AND i.status = 'completed' AND i.created_at BETWEEN :from AND :to
-             GROUP BY pm.id, pm.name ORDER BY total DESC"
+             GROUP BY ip.payment_method_id, pm.name, pm.code, ip.bank_account_id, ip.is_advance"
         );
-        $stmt->execute(['from' => $from, 'to' => $to]);
-        Response::json($stmt->fetchAll());
+        $ipStmt->execute(['from' => $from, 'to' => $to]);
+        foreach ($ipStmt->fetchAll() as $r) {
+            $pmId = (int) $r['payment_method_id'];
+            $amt = (float) $r['total'];
+            $cnt = (int) $r['cnt'];
+            $isAdv = (int) $r['is_advance'] === 1;
+            $ensureMethod($pmId, $r['method_name'], $r['code']);
+            if ($isAdv) {
+                $methodMap[$pmId]['advance_total'] += $amt;
+            } else {
+                $methodMap[$pmId]['invoice_total'] += $amt;
+            }
+            $methodMap[$pmId]['total'] += $amt;
+            $methodMap[$pmId]['count'] += $cnt;
+
+            $bId = $r['bank_account_id'] ? (int) $r['bank_account_id'] : ($r['code'] === 'cash' ? $defaultCashId : null);
+            if ($bId && isset($bankMap[$bId])) {
+                if ($isAdv) {
+                    $bankMap[$bId]['advance_collected'] += $amt;
+                } else {
+                    $bankMap[$bId]['invoice_collected'] += $amt;
+                }
+                $bankMap[$bId]['total_collected'] += $amt;
+                $bankMap[$bId]['tx_count'] += $cnt;
+            } else {
+                if ($isAdv) {
+                    $unassignedRow['advance_collected'] += $amt;
+                } else {
+                    $unassignedRow['invoice_collected'] += $amt;
+                }
+                $unassignedRow['total_collected'] += $amt;
+                $unassignedRow['tx_count'] += $cnt;
+            }
+        }
+
+        // 2. Customer payments (pre-bill advances & credit collections in date range)
+        $cpStmt = $this->pdo->prepare(
+            "SELECT cp.payment_method_id, COALESCE(pm.name, 'Cash') AS method_name, COALESCE(pm.code, 'cash') AS code,
+                    cp.bank_account_id, COALESCE(cp.payment_type, 'collection') AS payment_type,
+                    COALESCE(SUM(cp.amount), 0) AS total, COUNT(*) AS cnt
+             FROM customer_payments cp
+             LEFT JOIN payment_methods pm ON pm.id = cp.payment_method_id
+             WHERE cp.created_at BETWEEN :from AND :to
+             GROUP BY cp.payment_method_id, pm.name, pm.code, cp.bank_account_id, cp.payment_type"
+        );
+        $cpStmt->execute(['from' => $from, 'to' => $to]);
+        foreach ($cpStmt->fetchAll() as $r) {
+            $pmId = (int) ($r['payment_method_id'] ?: 1);
+            $amt = (float) $r['total'];
+            $cnt = (int) $r['cnt'];
+            $isAdv = $r['payment_type'] === 'advance';
+            $ensureMethod($pmId, $r['method_name'], $r['code']);
+            if ($isAdv) {
+                $methodMap[$pmId]['advance_total'] += $amt;
+            } else {
+                $methodMap[$pmId]['collection_total'] += $amt;
+            }
+            $methodMap[$pmId]['total'] += $amt;
+            $methodMap[$pmId]['count'] += $cnt;
+
+            $bId = $r['bank_account_id'] ? (int) $r['bank_account_id'] : ($r['code'] === 'cash' ? $defaultCashId : null);
+            if ($bId && isset($bankMap[$bId])) {
+                if ($isAdv) {
+                    $bankMap[$bId]['advance_collected'] += $amt;
+                } else {
+                    $bankMap[$bId]['credit_collected'] += $amt;
+                }
+                $bankMap[$bId]['total_collected'] += $amt;
+                $bankMap[$bId]['tx_count'] += $cnt;
+            } else {
+                if ($isAdv) {
+                    $unassignedRow['advance_collected'] += $amt;
+                } else {
+                    $unassignedRow['credit_collected'] += $amt;
+                }
+                $unassignedRow['total_collected'] += $amt;
+                $unassignedRow['tx_count'] += $cnt;
+            }
+        }
+
+        $byBank = array_values($bankMap);
+        if ($unassignedRow['tx_count'] > 0) {
+            $byBank[] = $unassignedRow;
+        }
+        foreach ($byBank as &$b) {
+            $b['invoice_collected'] = round($b['invoice_collected'], 2);
+            $b['advance_collected'] = round($b['advance_collected'], 2);
+            $b['credit_collected'] = round($b['credit_collected'], 2);
+            $b['total_collected'] = round($b['total_collected'], 2);
+        }
+
+        $byMethod = array_values($methodMap);
+        usort($byMethod, fn ($a, $b) => $b['total'] <=> $a['total']);
+        foreach ($byMethod as &$m) {
+            $m['invoice_total'] = round($m['invoice_total'], 2);
+            $m['advance_total'] = round($m['advance_total'], 2);
+            $m['collection_total'] = round($m['collection_total'], 2);
+            $m['total'] = round($m['total'], 2);
+        }
+
+        $totalCollected = round(array_sum(array_column($byMethod, 'total')), 2);
+        $totalAdvance = round(array_sum(array_column($byMethod, 'advance_total')), 2);
+        $totalCreditCollected = round(array_sum(array_column($byMethod, 'collection_total')), 2);
+        $totalOutstanding = round((float) $this->pdo->query("SELECT COALESCE(SUM(balance), 0) FROM customers")->fetchColumn(), 2);
+
+        Response::json([
+            'by_bank_account' => $byBank,
+            'by_method' => $byMethod,
+            'summary' => [
+                'total_collected' => $totalCollected,
+                'total_advance_collected' => $totalAdvance,
+                'total_credit_collected' => $totalCreditCollected,
+                'total_outstanding' => $totalOutstanding,
+            ],
+        ]);
     }
 
     /**

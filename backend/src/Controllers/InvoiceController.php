@@ -154,6 +154,7 @@ class InvoiceController
             return [$this->fetchInvoice((int) $row['id']), 200];
         }
 
+        $this->ensurePaymentColumns();
         $this->pdo->beginTransaction();
         try {
             $id = $this->createInvoice($uuid, $body, $claims);
@@ -200,6 +201,7 @@ class InvoiceController
             PermissionMiddleware::require($claims, 'pos.apply_discount');
         }
 
+        $this->ensurePaymentColumns();
         $this->pdo->beginTransaction();
         try {
             // 1. Fetch old invoice items and return their deducted stock
@@ -277,27 +279,38 @@ class InvoiceController
 
             $paidAmount = isset($body['paid_amount']) ? (float) $body['paid_amount'] : (float) $existingInvoice['paid_amount'];
             if (array_key_exists('payments', $body) && is_array($body['payments'])) {
+                $this->ensurePaymentColumns();
+                $oldPayStmt = $this->pdo->prepare('SELECT payment_method_id, bank_account_id, amount FROM invoice_payments WHERE invoice_id = :id');
+                $oldPayStmt->execute(['id' => $invoiceId]);
+                foreach ($oldPayStmt->fetchAll() as $op) {
+                    $this->adjustBankBalance($op['bank_account_id'] ? (int) $op['bank_account_id'] : null, -(float) $op['amount'], (int) $op['payment_method_id']);
+                }
                 $this->pdo->prepare('DELETE FROM invoice_payments WHERE invoice_id = :id')->execute(['id' => $invoiceId]);
                 $paymentsSum = 0.0;
                 foreach ($body['payments'] as $p) {
-                    $methodId = $this->resolvePaymentMethodId($p['payment_method'] ?? $p['code'] ?? 'cash');
+                    $methodCode = $p['payment_method'] ?? $p['code'] ?? 'cash';
+                    $methodId = $this->resolvePaymentMethodId($methodCode);
                     $amount = (float) ($p['amount'] ?? 0);
                     if ($amount <= 0) {
                         continue;
                     }
+                    $bankId = !empty($p['bank_account_id']) ? (int) $p['bank_account_id'] : null;
                     $paymentsSum += $amount;
                     $this->pdo->prepare(
-                        'INSERT INTO invoice_payments (invoice_id, payment_method_id, amount, reference_no)
-                         VALUES (:invoice_id, :method_id, :amount, :ref)'
+                        'INSERT INTO invoice_payments (invoice_id, payment_method_id, bank_account_id, is_advance, amount, reference_no)
+                         VALUES (:invoice_id, :method_id, :bank_id, :is_advance, :amount, :ref)'
                     )->execute([
                         'invoice_id' => $invoiceId,
                         'method_id' => $methodId,
+                        'bank_id' => $bankId,
+                        'is_advance' => !empty($p['is_advance']) ? 1 : 0,
                         'amount' => $amount,
                         'ref' => $p['reference_no'] ?? null,
                     ]);
+                    $this->adjustBankBalance($bankId, $amount, $methodId);
                 }
                 if (!isset($body['paid_amount'])) {
-                    $paidAmount = round($paymentsSum, 2);
+                    $paidAmount = round($paymentsSum + (float) ($existingInvoice['advance_amount'] ?? 0), 2);
                 }
             }
             $balanceAmount = round(max(0, $grandTotal - $paidAmount), 2);
@@ -410,6 +423,7 @@ class InvoiceController
             Response::error('Cannot cancel invoice because sales returns exist for this invoice', 422);
         }
 
+        $this->ensurePaymentColumns();
         $this->pdo->beginTransaction();
         try {
             $items = $this->pdo->prepare('SELECT * FROM invoice_items WHERE invoice_id = :id');
@@ -424,6 +438,16 @@ class InvoiceController
                 $this->pdo->prepare('UPDATE customers SET balance = balance - :amt WHERE id = :id')
                     ->execute(['amt' => (float) $invoice['balance_amount'], 'id' => $invoice['customer_id']]);
             }
+
+            $this->ensurePaymentColumns();
+            $payStmt = $this->pdo->prepare('SELECT payment_method_id, bank_account_id, amount FROM invoice_payments WHERE invoice_id = :id');
+            $payStmt->execute(['id' => $invoiceId]);
+            foreach ($payStmt->fetchAll() as $ip) {
+                $this->adjustBankBalance($ip['bank_account_id'] ? (int) $ip['bank_account_id'] : null, -(float) $ip['amount'], (int) $ip['payment_method_id']);
+            }
+
+            $this->pdo->prepare("UPDATE customer_payments SET invoice_id = NULL WHERE invoice_id = :id AND payment_type = 'advance'")
+                ->execute(['id' => $invoiceId]);
 
             $this->pdo->prepare("UPDATE invoices SET status = 'cancelled' WHERE id = :id")->execute(['id' => $invoiceId]);
             $this->pdo->commit();
@@ -498,22 +522,68 @@ class InvoiceController
         $taxTotal = round($taxTotal, 2);
         $grandTotal = round($subtotal - $discountTotal + $taxTotal, 2);
 
+        $this->ensurePaymentColumns();
+
+        $preRecordedAdvance = null;
+        $advPayId = !empty($body['advance_payment_id']) ? (int) $body['advance_payment_id'] : null;
+        $advPayUuid = !empty($body['advance_payment_uuid']) ? trim((string) $body['advance_payment_uuid']) : null;
+        if ($advPayId || $advPayUuid) {
+            $advStmt = $advPayId
+                ? $this->pdo->prepare('SELECT * FROM customer_payments WHERE id = :id FOR UPDATE')
+                : $this->pdo->prepare('SELECT * FROM customer_payments WHERE uuid = :uuid FOR UPDATE');
+            $advStmt->execute($advPayId ? ['id' => $advPayId] : ['uuid' => $advPayUuid]);
+            $preRecordedAdvance = $advStmt->fetch();
+            if (!$preRecordedAdvance) {
+                throw new ValidationException('Referenced advance payment not found');
+            }
+            if (!empty($preRecordedAdvance['invoice_id'])) {
+                throw new ValidationException('This advance payment has already been applied to an invoice');
+            }
+        }
+
+        $inlineAdvanceAmount = $preRecordedAdvance
+            ? 0.0
+            : round(max(0.0, (float) ($body['advance_amount'] ?? 0)), 2);
+        $advanceAmount = $preRecordedAdvance
+            ? round((float) $preRecordedAdvance['amount'], 2)
+            : $inlineAdvanceAmount;
+
+        $advanceMethod = (string) ($body['advance_payment_method'] ?? 'cash');
+        $advanceBankId = !empty($body['advance_bank_account_id']) ? (int) $body['advance_bank_account_id'] : null;
+        if ($inlineAdvanceAmount > 0 && $source === 'online' && in_array($advanceMethod, ['upi', 'bank_transfer'], true)) {
+            $this->requireValidBankAccountIfConfigured($advanceBankId, 'receiving bank account for advance payment');
+        }
+
         $payments = $body['payments'] ?? [];
         if (empty($payments) && !empty($body['payment_method'])) {
+            $remainingTarget = max(0.0, round($grandTotal - $advanceAmount, 2));
+            $singleAmount = $body['payment_method'] === 'credit'
+                ? 0.0
+                : (isset($body['final_paid_amount'])
+                    ? (float) $body['final_paid_amount']
+                    : (float) ($body['paid_amount'] ?? $remainingTarget));
             $payments = [
                 [
                     'payment_method' => $body['payment_method'],
-                    'amount' => $body['payment_method'] === 'credit' ? 0.0 : ((float) ($body['paid_amount'] ?? $grandTotal)),
+                    'bank_account_id' => !empty($body['bank_account_id']) ? (int) $body['bank_account_id'] : null,
+                    'amount' => max(0.0, $singleAmount),
                 ],
             ];
         }
 
-        $paidAmount = 0.0;
+        $finalPaidAmount = 0.0;
         foreach ($payments as $p) {
-            if (($p['payment_method'] ?? $p['code'] ?? '') !== 'credit') {
-                $paidAmount += (float) ($p['amount'] ?? 0);
+            $pCode = $p['payment_method'] ?? $p['code'] ?? '';
+            $pAmt = (float) ($p['amount'] ?? 0);
+            if ($pCode !== 'credit' && $pAmt > 0) {
+                $finalPaidAmount += $pAmt;
+                if ($source === 'online' && in_array($pCode, ['upi', 'bank_transfer'], true)) {
+                    $pBankId = !empty($p['bank_account_id']) ? (int) $p['bank_account_id'] : null;
+                    $this->requireValidBankAccountIfConfigured($pBankId, 'receiving bank account for ' . strtoupper($pCode) . ' payment');
+                }
             }
         }
+        $paidAmount = round($advanceAmount + $finalPaidAmount, 2);
         $balanceAmount = round(max(0, $grandTotal - $paidAmount), 2);
 
         // Offline clients send JS Date.toISOString() ('...T...Z'); MySQL DATETIME needs 'Y-m-d H:i:s'.
@@ -548,10 +618,10 @@ class InvoiceController
             $stmt = $this->pdo->prepare(
                 'INSERT INTO invoices
                     (uuid, invoice_no, customer_id, customer_name, user_id, subtotal, discount_amount, tax_amount, grand_total,
-                     paid_amount, balance_amount, status, slogan, customer_type, source, created_at)
+                     advance_amount, paid_amount, balance_amount, status, slogan, customer_type, source, created_at)
                  VALUES
                     (:uuid, :invoice_no, :customer_id, :customer_name, :user_id, :subtotal, :discount_amount, :tax_amount, :grand_total,
-                     :paid_amount, :balance_amount, \'completed\', :slogan, :customer_type, :source, :created_at)'
+                     :advance_amount, :paid_amount, :balance_amount, \'completed\', :slogan, :customer_type, :source, :created_at)'
             );
             $stmt->execute([
                 'uuid' => $uuid,
@@ -563,6 +633,7 @@ class InvoiceController
                 'discount_amount' => $discountTotal,
                 'tax_amount' => $taxTotal,
                 'grand_total' => $grandTotal,
+                'advance_amount' => $advanceAmount,
                 'paid_amount' => $paidAmount,
                 'balance_amount' => $balanceAmount,
                 'slogan' => $slogan,
@@ -574,10 +645,10 @@ class InvoiceController
             $stmt = $this->pdo->prepare(
                 'INSERT INTO invoices
                     (uuid, invoice_no, customer_id, user_id, subtotal, discount_amount, tax_amount, grand_total,
-                     paid_amount, balance_amount, status, slogan, customer_type, source, created_at)
+                     advance_amount, paid_amount, balance_amount, status, slogan, customer_type, source, created_at)
                  VALUES
                     (:uuid, :invoice_no, :customer_id, :user_id, :subtotal, :discount_amount, :tax_amount, :grand_total,
-                     :paid_amount, :balance_amount, \'completed\', :slogan, :customer_type, :source, :created_at)'
+                     :advance_amount, :paid_amount, :balance_amount, \'completed\', :slogan, :customer_type, :source, :created_at)'
             );
             $stmt->execute([
                 'uuid' => $uuid,
@@ -588,6 +659,7 @@ class InvoiceController
                 'discount_amount' => $discountTotal,
                 'tax_amount' => $taxTotal,
                 'grand_total' => $grandTotal,
+                'advance_amount' => $advanceAmount,
                 'paid_amount' => $paidAmount,
                 'balance_amount' => $balanceAmount,
                 'slogan' => $slogan,
@@ -627,21 +699,43 @@ class InvoiceController
             }
         }
 
+        if ($preRecordedAdvance) {
+            $this->pdo->prepare('UPDATE customer_payments SET invoice_id = :inv_id WHERE id = :id')
+                ->execute(['inv_id' => $invoiceId, 'id' => (int) $preRecordedAdvance['id']]);
+        } elseif ($inlineAdvanceAmount > 0) {
+            $advMethodId = $this->resolvePaymentMethodId($advanceMethod);
+            $this->pdo->prepare(
+                'INSERT INTO invoice_payments (invoice_id, payment_method_id, bank_account_id, is_advance, amount, reference_no)
+                 VALUES (:invoice_id, :method_id, :bank_id, 1, :amount, :ref)'
+            )->execute([
+                'invoice_id' => $invoiceId,
+                'method_id' => $advMethodId,
+                'bank_id' => $advanceBankId,
+                'amount' => $inlineAdvanceAmount,
+                'ref' => $body['advance_reference_no'] ?? 'Advance Paid',
+            ]);
+            $this->adjustBankBalance($advanceBankId, $inlineAdvanceAmount, $advMethodId);
+        }
+
         foreach ($payments as $p) {
-            $methodId = $this->resolvePaymentMethodId($p['payment_method'] ?? $p['code'] ?? 'cash');
+            $pCode = $p['payment_method'] ?? $p['code'] ?? 'cash';
+            $methodId = $this->resolvePaymentMethodId($pCode);
             $amount = (float) ($p['amount'] ?? 0);
-            if ($amount <= 0) {
+            if ($amount <= 0 || $pCode === 'credit') {
                 continue;
             }
+            $bankId = !empty($p['bank_account_id']) ? (int) $p['bank_account_id'] : null;
             $this->pdo->prepare(
-                'INSERT INTO invoice_payments (invoice_id, payment_method_id, amount, reference_no)
-                 VALUES (:invoice_id, :method_id, :amount, :ref)'
+                'INSERT INTO invoice_payments (invoice_id, payment_method_id, bank_account_id, is_advance, amount, reference_no)
+                 VALUES (:invoice_id, :method_id, :bank_id, 0, :amount, :ref)'
             )->execute([
                 'invoice_id' => $invoiceId,
                 'method_id' => $methodId,
+                'bank_id' => $bankId,
                 'amount' => $amount,
                 'ref' => $p['reference_no'] ?? null,
             ]);
+            $this->adjustBankBalance($bankId, $amount, $methodId);
         }
 
         if ($body['customer_id'] ?? null) {
@@ -779,13 +873,98 @@ class InvoiceController
             return $row;
         }, $items->fetchAll());
 
+        $this->ensurePaymentColumns();
         $payments = $this->pdo->prepare(
-            'SELECT ip.*, pm.code, pm.name AS method_name FROM invoice_payments ip
-             JOIN payment_methods pm ON pm.id = ip.payment_method_id WHERE ip.invoice_id = :id'
+            'SELECT ip.*, pm.code, pm.name AS method_name,
+                    ba.account_name, ba.bank_name, ba.account_number
+             FROM invoice_payments ip
+             JOIN payment_methods pm ON pm.id = ip.payment_method_id
+             LEFT JOIN bank_accounts ba ON ba.id = ip.bank_account_id
+             WHERE ip.invoice_id = :id'
         );
         $payments->execute(['id' => $id]);
         $invoice['payments'] = $payments->fetchAll();
 
+        $advStmt = $this->pdo->prepare(
+            "SELECT cp.*, pm.code, pm.name AS method_name,
+                    ba.account_name, ba.bank_name, ba.account_number
+             FROM customer_payments cp
+             LEFT JOIN payment_methods pm ON pm.id = cp.payment_method_id
+             LEFT JOIN bank_accounts ba ON ba.id = cp.bank_account_id
+             WHERE cp.invoice_id = :id AND cp.payment_type = 'advance'"
+        );
+        $advStmt->execute(['id' => $id]);
+        $invoice['advance_payments'] = $advStmt->fetchAll();
+
         return $invoice;
+    }
+
+    private function ensurePaymentColumns(): void
+    {
+        static $checked = false;
+        if ($checked) {
+            return;
+        }
+        $checked = true;
+        try {
+            $invCols = $this->pdo->query('DESCRIBE invoices')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            if (!in_array('advance_amount', $invCols, true)) {
+                $this->pdo->exec('ALTER TABLE invoices ADD COLUMN advance_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER grand_total');
+            }
+            $ipCols = $this->pdo->query('DESCRIBE invoice_payments')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            if (!in_array('bank_account_id', $ipCols, true)) {
+                $this->pdo->exec('ALTER TABLE invoice_payments ADD COLUMN bank_account_id INT NULL AFTER payment_method_id');
+            }
+            if (!in_array('is_advance', $ipCols, true)) {
+                $this->pdo->exec('ALTER TABLE invoice_payments ADD COLUMN is_advance TINYINT(1) NOT NULL DEFAULT 0 AFTER bank_account_id');
+            }
+            $cpCols = $this->pdo->query('DESCRIBE customer_payments')->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            if (!in_array('bank_account_id', $cpCols, true)) {
+                $this->pdo->exec('ALTER TABLE customer_payments ADD COLUMN bank_account_id INT NULL AFTER payment_method_id');
+            }
+            if (!in_array('payment_type', $cpCols, true)) {
+                $this->pdo->exec("ALTER TABLE customer_payments ADD COLUMN payment_type VARCHAR(20) NOT NULL DEFAULT 'collection' AFTER bank_account_id");
+            }
+        } catch (\Throwable) {
+        }
+    }
+
+    private function requireValidBankAccountIfConfigured(?int $bankAccountId, string $label): void
+    {
+        $hasBank = (int) $this->pdo->query('SELECT COUNT(*) FROM bank_accounts WHERE is_active = 1 AND is_default_cash = 0')->fetchColumn();
+        if ($hasBank === 0) {
+            return;
+        }
+        if (!$bankAccountId) {
+            throw new ValidationException("Please select a {$label}");
+        }
+        $chk = $this->pdo->prepare('SELECT id FROM bank_accounts WHERE id = :id AND is_active = 1');
+        $chk->execute(['id' => $bankAccountId]);
+        if (!$chk->fetchColumn()) {
+            throw new ValidationException("Selected {$label} is invalid or inactive");
+        }
+    }
+
+    private function adjustBankBalance(?int $bankAccountId, float $delta, int $paymentMethodId = 1): void
+    {
+        if (abs($delta) < 0.001) {
+            return;
+        }
+        $targetId = $bankAccountId;
+        if (!$targetId) {
+            $pmStmt = $this->pdo->prepare('SELECT code FROM payment_methods WHERE id = :id');
+            $pmStmt->execute(['id' => $paymentMethodId]);
+            $code = (string) ($pmStmt->fetchColumn() ?: '');
+            if ($code === 'cash') {
+                $cashId = $this->pdo->query('SELECT id FROM bank_accounts WHERE is_default_cash = 1 AND is_active = 1 ORDER BY id ASC LIMIT 1')->fetchColumn();
+                if ($cashId) {
+                    $targetId = (int) $cashId;
+                }
+            }
+        }
+        if ($targetId) {
+            $this->pdo->prepare('UPDATE bank_accounts SET balance = ROUND(balance + :delta, 2) WHERE id = :id')
+                ->execute(['delta' => $delta, 'id' => $targetId]);
+        }
     }
 }
