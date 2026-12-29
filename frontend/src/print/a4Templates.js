@@ -243,6 +243,7 @@ function prepareInvoiceData(invoice, settings) {
     });
   }
 
+  const currency = settings?.currency_symbol || '₹';
   const allPays = [
     ...(Array.isArray(invoice.advance_payments)
       ? invoice.advance_payments.map((p) => ({ ...p, _adv: true }))

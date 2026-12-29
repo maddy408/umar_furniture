@@ -114,7 +114,6 @@ export default function POS() {
   const [unappliedAdvances, setUnappliedAdvances] = useState([]);
   const [savingAdvance, setSavingAdvance] = useState(false);
   const [isGstBill, setIsGstBill] = useState(true);
-  const [showSplitModal, setShowSplitModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const openPaymentModalRef = useRef(null);
   const [splitRows, setSplitRows] = useState([
@@ -309,11 +308,9 @@ export default function POS() {
       } else if (e.altKey && ['1', '2', '3', '5', '6'].includes(e.key)) {
         e.preventDefault();
         const map = { '1': 'cash', '2': 'upi', '3': 'card', '5': 'split', '6': 'credit' };
+        setPaymentMethod(map[e.key]);
         if (map[e.key] === 'split') {
-          setPaymentMethod('split');
-          setShowSplitModal(true);
-        } else {
-          setPaymentMethod(map[e.key]);
+          openPaymentModalRef.current?.();
         }
       } else if (e.key === 'Enter' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement?.tagName)) {
         e.preventDefault();
@@ -927,7 +924,6 @@ export default function POS() {
     setAdvanceBankAccountId('');
     setRecordedAdvance(null);
     setShowPaymentModal(false);
-    setShowSplitModal(false);
     setSplitRows([
       { id: 1, payment_method: 'upi', amount: '', bank_account_id: '' },
       { id: 2, payment_method: 'cash', amount: '', bank_account_id: '' },
@@ -1061,7 +1057,8 @@ export default function POS() {
         .filter((r) => r.amount > 0);
 
       if (validRows.length === 0 && remainingTarget > 0) {
-        setShowSplitModal(true);
+        alert(t('pos.split_min_one'));
+        setShowPaymentModal(true);
         return;
       }
 
@@ -1070,7 +1067,7 @@ export default function POS() {
       );
       if (missingBank) {
         alert(t('pos.select_bank_required'));
-        setShowSplitModal(true);
+        setShowPaymentModal(true);
         return;
       }
 
@@ -2374,10 +2371,6 @@ export default function POS() {
                       type="button"
                       onClick={() => {
                         setPaymentMethod(id);
-                        if (id === 'split') {
-                          setShowPaymentModal(false);
-                          setShowSplitModal(true);
-                        }
                       }}
                       className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition-all cursor-pointer ${
                         selected
@@ -2435,6 +2428,126 @@ export default function POS() {
               </div>
             )}
 
+            {paymentMethod === 'split' && (
+              <div className="space-y-2.5">
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {splitRows.map((row, idx) => (
+                    <div key={row.id} className="space-y-1 p-2 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={row.payment_method}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSplitRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx
+                                  ? { ...r, payment_method: val, bank_account_id: ['upi', 'bank_transfer'].includes(val) ? r.bank_account_id : '' }
+                                  : r
+                              )
+                            );
+                          }}
+                          className="flex-1 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-3 py-2 text-xs font-bold"
+                        >
+                          {(paymentMethods.length > 0
+                            ? paymentMethods.filter((m) => !['split', 'credit', 'wallet'].includes(m.code))
+                            : [
+                                { code: 'cash', name: t('pos.cash') },
+                                { code: 'upi', name: 'UPI (GPay/PhonePe)' },
+                                { code: 'bank_transfer', name: t('pos.bank_transfer') },
+                                { code: 'card', name: t('pos.card') },
+                              ]
+                          ).map((m) => (
+                            <option key={m.code} value={m.code}>
+                              {m.code === 'upi' ? 'UPI (GPay/PhonePe)' : m.name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={row.amount}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: val } : r)));
+                          }}
+                          placeholder="0.00"
+                          className="w-28 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-3 py-2 text-xs font-black text-right"
+                        />
+                        <button
+                          type="button"
+                          disabled={splitRows.length <= 1}
+                          onClick={() => setSplitRows((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer"
+                          title={t('pos.remove')}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      {['upi', 'bank_transfer'].includes(row.payment_method) && (
+                        <select
+                          value={row.bank_account_id || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, bank_account_id: val } : r)));
+                          }}
+                          className="w-full rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-2.5 py-1.5 text-[11px] font-bold"
+                        >
+                          <option value="">{t('pos.select_bank_account')} *</option>
+                          {nonCashBankAccounts.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {formatBankLabel(acc)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rem = Math.max(0, Math.round((remainingAfterAdvance - splitReceivedTotal) * 100) / 100);
+                    setSplitRows((prev) => [
+                      ...prev,
+                      { id: Date.now(), payment_method: 'cash', amount: rem > 0 ? String(rem) : '', bank_account_id: '' },
+                    ]);
+                  }}
+                  className="w-full py-1.5 rounded-xl border border-dashed border-[#0B3D2E] dark:border-[#D4AF37] text-[#0B3D2E] dark:text-[#F5E18E] text-xs font-bold hover:bg-[#E6F2EB]/50 cursor-pointer"
+                >
+                  {t('pos.add_payment')}
+                </button>
+
+                {(() => {
+                  const target = remainingAfterAdvance;
+                  const rem = Math.round((target - splitReceivedTotal) * 100) / 100;
+                  const exceeds = splitReceivedTotal > target + 0.05;
+                  return (
+                    <div className="p-3 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B] space-y-1 text-xs">
+                      <div className="flex justify-between font-bold">
+                        <span className="text-[#5A6B82]">{t('pos.total_received')}:</span>
+                        <span className={exceeds ? 'text-rose-600 font-black' : 'text-emerald-700 dark:text-emerald-400 font-black'}>
+                          {formatCurrency(splitReceivedTotal, currency)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between font-bold">
+                        <span className="text-[#5A6B82]">{t('pos.remaining_balance')}:</span>
+                        <span className={rem > 0.05 ? 'text-amber-600 font-black' : 'text-[#5A6B82]'}>
+                          {formatCurrency(Math.max(0, rem), currency)}
+                        </span>
+                      </div>
+                      {rem > 0.05 && (
+                        <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 pt-1">
+                          {t('pos.partial_credit_hint')}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -2446,222 +2559,11 @@ export default function POS() {
               <button
                 type="button"
                 disabled={cart.length === 0}
-                onClick={() => {
-                  if (paymentMethod === 'split') {
-                    setShowPaymentModal(false);
-                    setShowSplitModal(true);
-                    return;
-                  }
-                  setShowPaymentModal(false);
-                  completeSale(paymentMethod);
-                }}
+                onClick={() => completeSale(paymentMethod)}
                 className="flex-1 py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#0B3D2E] to-[#14633F] text-[#F5E18E] border border-[#D4AF37] font-black text-xs shadow-md cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40"
               >
                 <Printer className="w-4 h-4" />
                 <span>{t('pos.confirm_pay_print')}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Split Payment Modal */}
-      {showSplitModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#121E2C] p-5 shadow-2xl border border-[#DCE5EF] dark:border-[#22354B] space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-[#DCE5EF] dark:border-[#22354B]">
-              <div>
-                <h3 className="font-black text-sm text-[#0B3D2E] dark:text-[#F5E18E]">
-                  {t('pos.split_payment_title')}
-                </h3>
-                <div className="text-[11px] font-bold text-[#5A6B82]">
-                  {effectiveAdvance > 0 ? t('pos.remaining_to_pay') : t('pos.bill_total')}:{' '}
-                  <span className="text-[#0B3D2E] dark:text-[#D4AF37]">
-                    {formatCurrency(remainingAfterAdvance, currency)}
-                  </span>
-                  {effectiveAdvance > 0 && (
-                    <span className="ml-2 text-[10px]">
-                      ({t('pos.advance_short')}: {formatCurrency(effectiveAdvance, currency)})
-                    </span>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSplitModal(false)}
-                className="p-1 rounded-lg text-[#5A6B82] hover:text-[#1C2736]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-              {splitRows.map((row, idx) => (
-                <div key={row.id} className="space-y-1 p-2 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B]">
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={row.payment_method}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSplitRows((prev) =>
-                          prev.map((r, i) =>
-                            i === idx
-                              ? { ...r, payment_method: val, bank_account_id: ['upi', 'bank_transfer'].includes(val) ? r.bank_account_id : '' }
-                              : r
-                          )
-                        );
-                      }}
-                      className="flex-1 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-3 py-2 text-xs font-bold"
-                    >
-                      {(paymentMethods.length > 0
-                        ? paymentMethods.filter((m) => !['split', 'credit', 'wallet'].includes(m.code))
-                        : [
-                            { code: 'cash', name: t('pos.cash') },
-                            { code: 'upi', name: 'UPI (GPay/PhonePe)' },
-                            { code: 'bank_transfer', name: t('pos.bank_transfer') },
-                            { code: 'card', name: t('pos.card') },
-                          ]
-                      ).map((m) => (
-                        <option key={m.code} value={m.code}>
-                          {m.code === 'upi' ? 'UPI (GPay/PhonePe)' : m.name}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={row.amount}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: val } : r)));
-                      }}
-                      placeholder="0.00"
-                      className="w-28 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-3 py-2 text-xs font-black text-right"
-                    />
-                    <button
-                      type="button"
-                      disabled={splitRows.length <= 1}
-                      onClick={() => setSplitRows((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer"
-                      title={t('pos.remove')}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  {['upi', 'bank_transfer'].includes(row.payment_method) && (
-                    <select
-                      value={row.bank_account_id || ''}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, bank_account_id: val } : r)));
-                      }}
-                      className="w-full rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] px-2.5 py-1.5 text-[11px] font-bold"
-                    >
-                      <option value="">{t('pos.select_bank_account')} *</option>
-                      {nonCashBankAccounts.map((acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {formatBankLabel(acc)}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                const rem = Math.max(0, Math.round((remainingAfterAdvance - splitReceivedTotal) * 100) / 100);
-                setSplitRows((prev) => [
-                  ...prev,
-                  { id: Date.now(), payment_method: 'cash', amount: rem > 0 ? String(rem) : '', bank_account_id: '' },
-                ]);
-              }}
-              className="w-full py-1.5 rounded-xl border border-dashed border-[#0B3D2E] dark:border-[#D4AF37] text-[#0B3D2E] dark:text-[#F5E18E] text-xs font-bold hover:bg-[#E6F2EB]/50 cursor-pointer"
-            >
-              {t('pos.add_payment')}
-            </button>
-
-            {(() => {
-              const target = remainingAfterAdvance;
-              const rem = Math.round((target - splitReceivedTotal) * 100) / 100;
-              const exceeds = splitReceivedTotal > target + 0.05;
-              return (
-                <div className="p-3 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B] space-y-1 text-xs">
-                  <div className="flex justify-between font-bold">
-                    <span className="text-[#5A6B82]">{t('pos.total_received')}:</span>
-                    <span className={exceeds ? 'text-rose-600 font-black' : 'text-emerald-700 dark:text-emerald-400 font-black'}>
-                      {formatCurrency(splitReceivedTotal, currency)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between font-bold">
-                    <span className="text-[#5A6B82]">{t('pos.remaining_balance')}:</span>
-                    <span className={rem > 0.05 ? 'text-amber-600 font-black' : 'text-[#5A6B82]'}>
-                      {formatCurrency(Math.max(0, rem), currency)}
-                    </span>
-                  </div>
-                  {rem > 0.05 && (
-                    <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 pt-1">
-                      {t('pos.partial_credit_hint')}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            <div className="flex gap-2 pt-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setShowSplitModal(false)}
-                className="px-4 py-2.5 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] font-bold text-[#5A6B82] cursor-pointer"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = remainingAfterAdvance;
-                  if (splitReceivedTotal <= 0 && target > 0) {
-                    alert(t('pos.split_min_one'));
-                    return;
-                  }
-                  const missingBank = splitRows.find(
-                    (r) =>
-                      parseFloat(r.amount) > 0 &&
-                      ['upi', 'bank_transfer'].includes(r.payment_method) &&
-                      nonCashBankAccounts.length > 0 &&
-                      !r.bank_account_id
-                  );
-                  if (missingBank) {
-                    alert(t('pos.select_bank_required'));
-                    return;
-                  }
-                  if (splitReceivedTotal > target + 0.05) {
-                    alert(t('pos.split_exceeds_total', { received: splitReceivedTotal, total: target }));
-                    return;
-                  }
-                  if (target - splitReceivedTotal > 0.05 && !selectedCustomerId) {
-                    alert(t('pos.split_credit_customer_error'));
-                    return;
-                  }
-                  setShowSplitModal(false);
-                }}
-                className="flex-1 py-2.5 rounded-xl border border-[#0B3D2E] text-[#0B3D2E] dark:text-[#F5E18E] font-black cursor-pointer"
-              >
-                {t('pos.apply_split')}
-              </button>
-              <button
-                type="button"
-                disabled={cart.length === 0}
-                onClick={() => {
-                  setShowSplitModal(false);
-                  completeSale();
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-[#0B3D2E] text-[#F5E18E] border border-[#D4AF37] font-black cursor-pointer disabled:opacity-40"
-              >
-                {t('pos.pay_print')}
               </button>
             </div>
           </div>
