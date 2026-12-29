@@ -244,7 +244,15 @@ function prepareInvoiceData(invoice, settings) {
   }
 
   const paymentTerms = Array.isArray(invoice.payments) && invoice.payments.length > 0
-    ? invoice.payments.map((p) => p.method_name || p.code || p.payment_method).filter(Boolean).join(' / ')
+    ? invoice.payments
+        .map((p) => {
+          const name = p.method_name || p.code || p.payment_method;
+          return invoice.payments.length > 1 && p.amount != null
+            ? `${name} (${currency}${Number(p.amount).toFixed(2)})`
+            : name;
+        })
+        .filter(Boolean)
+        .join(' + ')
     : (invoice.payment_method || '');
 
   const unitSummary = (() => {

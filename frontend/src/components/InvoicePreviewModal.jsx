@@ -277,6 +277,27 @@ export default function InvoicePreviewModal({ invoice, settings, onClose }) {
                   <td className="pt-1">{t('pos.grand_total')}</td>
                   <td className="text-right pt-1">{formatCurrency(invoice.grand_total, currency)}</td>
                 </tr>
+                {Array.isArray(invoice.payments) && invoice.payments.length > 0 && (
+                  <>
+                    <tr className="border-t border-dotted border-neutral-300">
+                      <td colSpan={2} className="pt-1.5 text-[10px] font-bold uppercase text-neutral-600">
+                        {t('pos.payment_breakdown')}
+                      </td>
+                    </tr>
+                    {invoice.payments.map((p, idx) => (
+                      <tr key={idx} className="text-[10px] font-normal">
+                        <td>{p.method_name || p.code || p.payment_method}</td>
+                        <td className="text-right font-semibold">{formatCurrency(p.amount, currency)}</td>
+                      </tr>
+                    ))}
+                  </>
+                )}
+                {Number(invoice.balance_amount || 0) > 0 && (
+                  <tr className="text-[11px] font-bold text-rose-700">
+                    <td>{t('pos.balance_due')}</td>
+                    <td className="text-right">{formatCurrency(invoice.balance_amount, currency)}</td>
+                  </tr>
+                )}
               </tbody>
             </table>
 

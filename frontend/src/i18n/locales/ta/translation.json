@@ -296,7 +296,22 @@
     "add_to_bill": "பில்லில் சேர்",
     "bank_transfer": "வங்கிப் பரிமாற்றம்",
     "wallet": "வாலட்",
-    "split": "பிரிப்பு"
+    "split": "பிரிப்பு",
+    "split_payment_title": "பிரிப்பு கட்டணம்",
+    "bill_total": "பில் மொத்தம்",
+    "add_payment": "+ கட்டணம் சேர்",
+    "total_received": "மொத்த பெற்ற தொகை",
+    "remaining_balance": "மீதமுள்ள நிலுவை",
+    "partial_credit_hint": "மீதமுள்ள தொகை கடன் நிலுவையாகப் பதிவு செய்யப்படும் (வாடிக்கையாளர் தேவை)",
+    "apply_split": "பிரிப்பைப் பயன்படுத்து",
+    "split_exceeds_total": "பெற்ற தொகை ({{received}}) பில் மொத்தத்தை ({{total}}) விட அதிகமாக இருக்கக்கூடாது",
+    "split_min_one": "பூஜ்ஜியத்தை விட அதிகமான ஒரு கட்டணத் தொகையையாவது உள்ளிடவும்",
+    "payment_breakdown": "கட்டண விவரம்",
+    "complete_payment": "கட்டணத்தை முடிக்கவும்",
+    "select_payment_method": "பணம் செலுத்தும் முறையைத் தேர்ந்தெடுக்கவும்",
+    "upi_gpay_phonepe": "UPI / GPay / PhonePe",
+    "credit_pay_later": "கடன் / பின்னர் செலுத்து",
+    "confirm_pay_print": "உறுதிசெய்து அச்சிடு"
   },
   "orders": {
     "title": "ஆர்டர்கள் & முன்பதிவுகள்",

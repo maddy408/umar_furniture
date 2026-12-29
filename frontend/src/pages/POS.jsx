@@ -49,6 +49,7 @@ import {
   CreditCard,
   Banknote,
   Smartphone,
+  Landmark,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -104,7 +105,13 @@ export default function POS() {
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paidAmount, setPaidAmount] = useState('');
   const [isGstBill, setIsGstBill] = useState(true);
-  const [splitAmounts, setSplitAmounts] = useState({ cash: '', upi: '', credit: '' });
+  const [showSplitModal, setShowSplitModal] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const openPaymentModalRef = useRef(null);
+  const [splitRows, setSplitRows] = useState([
+    { id: 1, payment_method: 'upi', amount: '' },
+    { id: 2, payment_method: 'cash', amount: '' },
+  ]);
 
   // Discount Type: fixed (₹) or percent (%)
   const [discountType, setDiscountType] = useState('fixed');
@@ -278,14 +285,19 @@ export default function POS() {
         document.getElementById('pos-discount-input')?.focus();
       } else if (e.key === 'F8' || e.key === 'F12') {
         e.preventDefault();
-        completeSaleRef.current?.();
+        openPaymentModalRef.current?.();
       } else if (e.key === 'F9') {
         e.preventDefault();
         holdBillRef.current?.();
-      } else if (e.altKey && ['1', '2', '3', '4', '5', '6'].includes(e.key)) {
+      } else if (e.altKey && ['1', '2', '3', '5', '6'].includes(e.key)) {
         e.preventDefault();
-        const map = { '1': 'cash', '2': 'upi', '3': 'card', '4': 'wallet', '5': 'split', '6': 'credit' };
-        setPaymentMethod(map[e.key]);
+        const map = { '1': 'cash', '2': 'upi', '3': 'card', '5': 'split', '6': 'credit' };
+        if (map[e.key] === 'split') {
+          setPaymentMethod('split');
+          setShowSplitModal(true);
+        } else {
+          setPaymentMethod(map[e.key]);
+        }
       } else if (e.key === 'Enter' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement?.tagName)) {
         e.preventDefault();
         searchRef.current?.focus();
@@ -679,17 +691,19 @@ export default function POS() {
     return { totalItems, subtotal, itemDiscount, couponDiscount, tax, extraCharges, grandTotal };
   }, [cart, discountType, discountValue, isGstBill, deliveryCharge, loadCharge]);
 
+  const splitReceivedTotal = useMemo(() => {
+    return Math.round(splitRows.reduce((sum, r) => sum + Math.max(0, parseFloat(r.amount) || 0), 0) * 100) / 100;
+  }, [splitRows]);
+
   useEffect(() => {
     if (paymentMethod === 'credit') {
       setPaidAmount('0.00');
     } else if (paymentMethod === 'split') {
-      const c = parseFloat(splitAmounts.cash) || 0;
-      const u = parseFloat(splitAmounts.upi) || 0;
-      setPaidAmount((c + u).toFixed(2));
+      setPaidAmount(splitReceivedTotal.toFixed(2));
     } else {
       setPaidAmount(totals.grandTotal.toFixed(2));
     }
-  }, [totals.grandTotal, paymentMethod, splitAmounts]);
+  }, [totals.grandTotal, paymentMethod, splitReceivedTotal]);
 
   const holdBill = async () => {
     if (cart.length === 0) return;
@@ -770,7 +784,12 @@ export default function POS() {
     clearCart();
     setDiscountValue('');
     setPaymentMethod('cash');
-    setSplitAmounts({ cash: '', upi: '', credit: '' });
+    setShowPaymentModal(false);
+    setShowSplitModal(false);
+    setSplitRows([
+      { id: 1, payment_method: 'upi', amount: '' },
+      { id: 2, payment_method: 'cash', amount: '' },
+    ]);
     setSelectedCustomerId('');
     setCustomerSearch('');
   };
@@ -842,53 +861,59 @@ export default function POS() {
   const completeSaleRef = useRef(null);
   const holdBillRef = useRef(null);
 
-  const completeSale = async () => {
+  const completeSale = async (overrideMethod) => {
     if (cart.length === 0) return;
+    const activeMethod = typeof overrideMethod === 'string' ? overrideMethod : paymentMethod;
 
     // Validation: If Credit payment method, customer selection is mandatory!
-    if (paymentMethod === 'credit' && !selectedCustomerId) {
+    if (activeMethod === 'credit' && !selectedCustomerId) {
       alert(t('pos.credit_customer_error'));
       setMessage('Error: Please select a customer to give Credit.');
       return;
     }
 
-    // Validation: If Split payment with credit portion > 0, customer selection is mandatory!
-    let splitCash = 0;
-    let splitUpi = 0;
-    let splitCredit = 0;
+    // Validation: Split payment rows (supports Cash, UPI, Bank Transfer, Card, Wallet + partial credit)
+    let splitPaid = 0;
     let paymentsPayload = undefined;
 
-    if (paymentMethod === 'split') {
-      splitCash = Math.max(0, parseFloat(splitAmounts.cash) || 0);
-      splitUpi = Math.max(0, parseFloat(splitAmounts.upi) || 0);
-      splitCredit = Math.max(0, parseFloat(splitAmounts.credit) || 0);
-      const splitTotal = Math.round((splitCash + splitUpi + splitCredit) * 100) / 100;
-      const targetTotal = Math.round(totals.grandTotal * 100) / 100;
+    if (activeMethod === 'split') {
+      const validRows = splitRows
+        .map((r) => ({
+          payment_method: r.payment_method || 'cash',
+          amount: Math.round(Math.max(0, parseFloat(r.amount) || 0) * 100) / 100,
+        }))
+        .filter((r) => r.amount > 0);
 
-      if (Math.abs(splitTotal - targetTotal) > 0.05) {
-        alert(t('pos.split_total_error', { split: splitTotal, total: targetTotal }));
-        setMessage(`Split total (${splitTotal}) does not match Grand Total (${targetTotal})`);
+      if (validRows.length === 0) {
+        setShowSplitModal(true);
         return;
       }
 
-      if (splitCredit > 0 && !selectedCustomerId) {
+      splitPaid = Math.round(validRows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+      const targetTotal = Math.round(totals.grandTotal * 100) / 100;
+
+      if (splitPaid > targetTotal + 0.05) {
+        alert(t('pos.split_exceeds_total', { received: splitPaid, total: targetTotal }));
+        setMessage(`Split total (${splitPaid}) exceeds Grand Total (${targetTotal})`);
+        return;
+      }
+
+      const remainingDue = Math.round(Math.max(0, targetTotal - splitPaid) * 100) / 100;
+      if (remainingDue > 0.05 && !selectedCustomerId) {
         alert(t('pos.split_credit_customer_error'));
         setMessage('Error: Customer required for credit balance.');
         return;
       }
 
-      paymentsPayload = [];
-      if (splitCash > 0) paymentsPayload.push({ payment_method: 'cash', amount: splitCash });
-      if (splitUpi > 0) paymentsPayload.push({ payment_method: 'upi', amount: splitUpi });
-      if (splitCredit > 0) paymentsPayload.push({ payment_method: 'credit', amount: splitCredit });
+      paymentsPayload = validRows;
     }
 
     const createdAt = new Date().toISOString();
     const uuid = newUuid();
 
-    const salePaidAmount = paymentMethod === 'split'
-      ? (splitCash + splitUpi)
-      : paymentMethod === 'credit'
+    const salePaidAmount = activeMethod === 'split'
+      ? splitPaid
+      : activeMethod === 'credit'
       ? 0
       : Number(paidAmount || totals.grandTotal);
 
@@ -896,7 +921,7 @@ export default function POS() {
       uuid,
       customer_id: selectedCustomerId || null,
       customer_name: activeCustomer?.name || 'Walk-in Customer',
-      payment_method: paymentMethod,
+      payment_method: activeMethod,
       paid_amount: salePaidAmount,
       subtotal: totals.subtotal,
       discount_amount: totals.couponDiscount,
@@ -959,7 +984,9 @@ export default function POS() {
       customer_phone: activeCustomer?.phone || null,
       customer_address: activeCustomer?.address || null,
       customer_gstin: activeCustomer?.gstin || null,
-      payments: paymentsPayload || [{ method_name: paymentMethod, code: paymentMethod, amount: salePaidAmount }],
+      paid_amount: salePaidAmount,
+      balance_amount: Math.max(0, Math.round((totals.grandTotal - salePaidAmount) * 100) / 100),
+      payments: paymentsPayload || [{ method_name: activeMethod, code: activeMethod, amount: salePaidAmount }],
       items: cart.map((l) => ({
         product_name_snapshot: l.product_name,
         hsn_code: l.hsn_code || null,
@@ -986,6 +1013,9 @@ export default function POS() {
 
   completeSaleRef.current = completeSale;
   holdBillRef.current = holdBill;
+  openPaymentModalRef.current = () => {
+    if (cart.length > 0) setShowPaymentModal(true);
+  };
 
   const scrollCategories = (dir) => {
     if (!categoriesWithIcons || categoriesWithIcons.length === 0) return;
@@ -1499,58 +1529,25 @@ export default function POS() {
             </div>
           </div>
 
-          {/* Payment Method & Proceed Button */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1">
-              {(paymentMethods.length > 0
-                ? paymentMethods.map((m) => {
-                    const shortcuts = { cash: 'Alt+1', upi: 'Alt+2', card: 'Alt+3', wallet: 'Alt+4', split: 'Alt+5', credit: 'Alt+6' };
-                    return { id: m.code, label: shortcuts[m.code] ? `${m.name} (${shortcuts[m.code]})` : m.name };
-                  })
-                : [
-                    { id: 'cash', label: 'Cash (Alt+1)' },
-                    { id: 'upi', label: 'UPI QR (Alt+2)' },
-                    { id: 'card', label: 'Card (Alt+3)' },
-                    { id: 'wallet', label: 'Wallet (Alt+4)' },
-                    { id: 'bank_transfer', label: 'Bank Transfer' },
-                    { id: 'split', label: 'Split (Alt+5)' },
-                    { id: 'credit', label: 'Credit (Alt+6)' },
-                  ]
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPaymentMethod(m.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                    paymentMethod === m.id
-                      ? 'bg-[#0B3D2E] text-[#F5E18E] border-[#D4AF37]'
-                      : 'bg-white dark:bg-[#121E2C] text-[#5A6B82] border-[#DCE5EF]'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
-              <button
-                type="button"
-                onClick={holdBill}
-                disabled={cart.length === 0}
-                className="px-3 py-2 rounded-xl border border-[#5D4037] text-xs font-bold text-[#5D4037] dark:text-[#F5E18E] disabled:opacity-40 cursor-pointer"
-              >
-                {t('pos.hold_bill_f9')}
-              </button>
-              <button
-                type="button"
-                onClick={completeSale}
-                disabled={cart.length === 0}
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#0B3D2E] to-[#14633F] text-[#F5E18E] border border-[#D4AF37] font-black text-xs tracking-wide shadow-md disabled:opacity-40 cursor-pointer flex items-center gap-2"
-              >
-                <Printer className="w-4 h-4" />
-                <span>{t('pos.pay_print_f12')}</span>
-              </button>
-            </div>
+          {/* Hold Bill & Proceed to Payment */}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={holdBill}
+              disabled={cart.length === 0}
+              className="px-4 py-2.5 rounded-xl border border-[#5D4037] text-xs font-bold text-[#5D4037] dark:text-[#F5E18E] disabled:opacity-40 cursor-pointer"
+            >
+              {t('pos.hold_bill_f9')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPaymentModal(true)}
+              disabled={cart.length === 0}
+              className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#0B3D2E] to-[#14633F] text-[#F5E18E] border border-[#D4AF37] font-black text-xs tracking-wide shadow-md disabled:opacity-40 cursor-pointer flex items-center gap-2"
+            >
+              <Printer className="w-4 h-4" />
+              <span>{t('pos.pay_print_f12')}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1944,6 +1941,286 @@ export default function POS() {
             >
               Done
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Complete Payment Modal */}
+      {showPaymentModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#121E2C] p-5 shadow-2xl border border-[#DCE5EF] dark:border-[#22354B] space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#DCE5EF] dark:border-[#22354B]">
+              <div>
+                <h3 className="font-black text-base text-[#0B3D2E] dark:text-[#F5E18E]">
+                  {t('pos.complete_payment')}
+                </h3>
+                <div className="text-xs text-[#5A6B82] font-semibold">
+                  {activeCustomer ? activeCustomer.name : t('pos.walk_in_customer')}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="text-right">
+                  <div className="text-[10px] font-bold uppercase text-[#5A6B82]">{t('pos.bill_total')}</div>
+                  <div className="text-lg font-black text-[#0B3D2E] dark:text-[#D4AF37]">
+                    {formatCurrency(totals.grandTotal, currency)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentModal(false)}
+                  className="p-1.5 rounded-lg text-[#5A6B82] hover:text-[#1C2736] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-bold uppercase text-[#5A6B82] mb-2">
+                {t('pos.select_payment_method')}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {[
+                  { id: 'cash', label: t('pos.cash'), Icon: Banknote, sub: 'Alt+1' },
+                  { id: 'upi', label: t('pos.upi_gpay_phonepe'), Icon: Smartphone, sub: 'Alt+2' },
+                  { id: 'bank_transfer', label: t('pos.bank_transfer'), Icon: Landmark },
+                  { id: 'card', label: t('pos.card'), Icon: CreditCard, sub: 'Alt+3' },
+                  { id: 'split', label: t('pos.split_payment_title'), Icon: Layers, sub: 'Alt+5' },
+                  { id: 'credit', label: t('pos.credit_pay_later'), Icon: Clock, sub: 'Alt+6' },
+                ].map(({ id, label, Icon, sub }) => {
+                  const selected = paymentMethod === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethod(id);
+                        if (id === 'split') {
+                          setShowPaymentModal(false);
+                          setShowSplitModal(true);
+                        }
+                      }}
+                      className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-[#0B3D2E] text-[#F5E18E] border-[#D4AF37] shadow-md'
+                          : 'bg-[#F4F7FB] dark:bg-[#0B131E] text-[#1C2736] dark:text-[#F1F5F9] border-[#DCE5EF] dark:border-[#22354B] hover:border-[#0B3D2E]'
+                      }`}
+                    >
+                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                        selected ? 'bg-white/15 text-[#F5E18E]' : 'bg-white dark:bg-[#121E2C] text-[#0B3D2E] dark:text-[#D4AF37]'
+                      }`}>
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-black leading-tight truncate">{label}</div>
+                        {sub && <div className={`text-[10px] ${selected ? 'text-[#F5E18E]/80' : 'text-[#5A6B82]'}`}>{sub}</div>}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {paymentMethod !== 'split' && (
+              <div className="p-3 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B] flex items-center justify-between gap-3">
+                <span className="text-xs font-bold text-[#5A6B82]">{t('pos.paid_received')} ({currency})</span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  disabled={paymentMethod === 'credit'}
+                  value={paidAmount}
+                  onChange={(e) => setPaidAmount(e.target.value)}
+                  className="w-36 px-3 py-1.5 rounded-lg border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#121E2C] text-sm font-black text-right disabled:opacity-60"
+                />
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(false)}
+                className="px-4 py-2.5 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] text-xs font-bold text-[#5A6B82] cursor-pointer"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => {
+                  if (paymentMethod === 'split') {
+                    setShowPaymentModal(false);
+                    setShowSplitModal(true);
+                    return;
+                  }
+                  setShowPaymentModal(false);
+                  completeSale(paymentMethod);
+                }}
+                className="flex-1 py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#0B3D2E] to-[#14633F] text-[#F5E18E] border border-[#D4AF37] font-black text-xs shadow-md cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40"
+              >
+                <Printer className="w-4 h-4" />
+                <span>{t('pos.confirm_pay_print')}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Split Payment Modal */}
+      {showSplitModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#121E2C] p-5 shadow-2xl border border-[#DCE5EF] dark:border-[#22354B] space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#DCE5EF] dark:border-[#22354B]">
+              <div>
+                <h3 className="font-black text-sm text-[#0B3D2E] dark:text-[#F5E18E]">
+                  {t('pos.split_payment_title')}
+                </h3>
+                <div className="text-[11px] font-bold text-[#5A6B82]">
+                  {t('pos.bill_total')}: <span className="text-[#0B3D2E] dark:text-[#D4AF37]">{formatCurrency(totals.grandTotal, currency)}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSplitModal(false)}
+                className="p-1 rounded-lg text-[#5A6B82] hover:text-[#1C2736]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              {splitRows.map((row, idx) => (
+                <div key={row.id} className="flex items-center gap-2">
+                  <select
+                    value={row.payment_method}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, payment_method: val } : r)));
+                    }}
+                    className="flex-1 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-[#F4F7FB] dark:bg-[#0B131E] px-3 py-2 text-xs font-bold"
+                  >
+                    {(paymentMethods.length > 0
+                      ? paymentMethods.filter((m) => !['split', 'credit', 'wallet'].includes(m.code))
+                      : [
+                          { code: 'cash', name: t('pos.cash') },
+                          { code: 'upi', name: 'UPI (GPay/PhonePe)' },
+                          { code: 'bank_transfer', name: t('pos.bank_transfer') },
+                          { code: 'card', name: t('pos.card') },
+                        ]
+                    ).map((m) => (
+                      <option key={m.code} value={m.code}>
+                        {m.code === 'upi' ? 'UPI (GPay/PhonePe)' : m.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={row.amount}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSplitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: val } : r)));
+                    }}
+                    placeholder="0.00"
+                    className="w-28 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] bg-white dark:bg-[#0B131E] px-3 py-2 text-xs font-black text-right"
+                  />
+                  <button
+                    type="button"
+                    disabled={splitRows.length <= 1}
+                    onClick={() => setSplitRows((prev) => prev.filter((_, i) => i !== idx))}
+                    className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer"
+                    title={t('pos.remove')}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const rem = Math.max(0, Math.round((totals.grandTotal - splitReceivedTotal) * 100) / 100);
+                setSplitRows((prev) => [
+                  ...prev,
+                  { id: Date.now(), payment_method: 'cash', amount: rem > 0 ? String(rem) : '' },
+                ]);
+              }}
+              className="w-full py-1.5 rounded-xl border border-dashed border-[#0B3D2E] dark:border-[#D4AF37] text-[#0B3D2E] dark:text-[#F5E18E] text-xs font-bold hover:bg-[#E6F2EB]/50 cursor-pointer"
+            >
+              {t('pos.add_payment')}
+            </button>
+
+            {(() => {
+              const target = Math.round(totals.grandTotal * 100) / 100;
+              const rem = Math.round((target - splitReceivedTotal) * 100) / 100;
+              const exceeds = splitReceivedTotal > target + 0.05;
+              return (
+                <div className="p-3 rounded-xl bg-[#F4F7FB] dark:bg-[#0B131E] border border-[#DCE5EF] dark:border-[#22354B] space-y-1 text-xs">
+                  <div className="flex justify-between font-bold">
+                    <span className="text-[#5A6B82]">{t('pos.total_received')}:</span>
+                    <span className={exceeds ? 'text-rose-600 font-black' : 'text-emerald-700 dark:text-emerald-400 font-black'}>
+                      {formatCurrency(splitReceivedTotal, currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-bold">
+                    <span className="text-[#5A6B82]">{t('pos.remaining_balance')}:</span>
+                    <span className={rem > 0.05 ? 'text-amber-600 font-black' : 'text-[#5A6B82]'}>
+                      {formatCurrency(Math.max(0, rem), currency)}
+                    </span>
+                  </div>
+                  {rem > 0.05 && (
+                    <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 pt-1">
+                      {t('pos.partial_credit_hint')}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="flex gap-2 pt-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowSplitModal(false)}
+                className="px-4 py-2.5 rounded-xl border border-[#DCE5EF] dark:border-[#22354B] font-bold text-[#5A6B82] cursor-pointer"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = Math.round(totals.grandTotal * 100) / 100;
+                  if (splitReceivedTotal <= 0) {
+                    alert(t('pos.split_min_one'));
+                    return;
+                  }
+                  if (splitReceivedTotal > target + 0.05) {
+                    alert(t('pos.split_exceeds_total', { received: splitReceivedTotal, total: target }));
+                    return;
+                  }
+                  if (target - splitReceivedTotal > 0.05 && !selectedCustomerId) {
+                    alert(t('pos.split_credit_customer_error'));
+                    return;
+                  }
+                  setShowSplitModal(false);
+                }}
+                className="flex-1 py-2.5 rounded-xl border border-[#0B3D2E] text-[#0B3D2E] dark:text-[#F5E18E] font-black cursor-pointer"
+              >
+                {t('pos.apply_split')}
+              </button>
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => {
+                  setShowSplitModal(false);
+                  completeSale();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-[#0B3D2E] text-[#F5E18E] border border-[#D4AF37] font-black cursor-pointer disabled:opacity-40"
+              >
+                {t('pos.pay_print')}
+              </button>
+            </div>
           </div>
         </div>
       )}

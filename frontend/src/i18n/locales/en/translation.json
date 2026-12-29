@@ -296,7 +296,22 @@
     "add_to_bill": "Add to Bill",
     "bank_transfer": "Bank Transfer",
     "wallet": "Wallet",
-    "split": "Split"
+    "split": "Split",
+    "split_payment_title": "Split Payment",
+    "bill_total": "Bill Total",
+    "add_payment": "+ Add Payment",
+    "total_received": "Total Received",
+    "remaining_balance": "Remaining Balance",
+    "partial_credit_hint": "Remaining balance will be recorded as Credit Due (Customer required)",
+    "apply_split": "Apply Split",
+    "split_exceeds_total": "Total received ({{received}}) cannot exceed Bill Total ({{total}})",
+    "split_min_one": "Please enter at least one payment amount greater than zero",
+    "payment_breakdown": "Payment Breakdown",
+    "complete_payment": "Complete Payment",
+    "select_payment_method": "Select Payment Method",
+    "upi_gpay_phonepe": "UPI / GPay / PhonePe",
+    "credit_pay_later": "Credit / Pay Later",
+    "confirm_pay_print": "Confirm Payment & Print"
   },
   "orders": {
     "title": "Orders & Pre-Bookings",

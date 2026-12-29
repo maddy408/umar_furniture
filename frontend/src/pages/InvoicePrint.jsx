@@ -48,6 +48,23 @@ export default function InvoicePrint() {
           <span>{t('pos.grand_total')}</span>
           <span className="text-[#0B4228]">{formatCurrency(invoice.grand_total, currency)}</span>
         </div>
+        {Array.isArray(invoice.payments) && invoice.payments.length > 0 && (
+          <div className="mt-2 pt-2 border-t border-dashed border-[#DCE5EF] text-xs space-y-0.5">
+            <div className="text-[10px] font-bold uppercase text-[#5A6B82]">{t('pos.payment_breakdown')}</div>
+            {invoice.payments.map((p, idx) => (
+              <div key={idx} className="flex justify-between text-[#1C2736]">
+                <span>{p.method_name || p.code || p.payment_method}</span>
+                <span className="font-semibold">{formatCurrency(p.amount, currency)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {Number(invoice.balance_amount || 0) > 0 && (
+          <div className="flex justify-between text-xs font-bold text-rose-600 pt-1">
+            <span>{t('pos.balance_due')}</span>
+            <span>{formatCurrency(invoice.balance_amount, currency)}</span>
+          </div>
+        )}
         <button
           onClick={() => window.print()}
           className="mt-6 w-full rounded-xl bg-[#0B4228] hover:bg-[#062818] py-2.5 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-colors print:hidden"
